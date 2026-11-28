@@ -3,7 +3,7 @@
 Implements the SRS "Smart Classroom Management Web Application" and Ex2 (I2SE).
 
 ## Run
-    pip install flask
+    pip install -r requirements.txt   # includes a bundled ffmpeg
     python seed_demo.py        # demo teacher/students/course (optional)
     python app.py              # http://<your-ip>:5000   (PORT=5055 to change)
 
@@ -31,11 +31,27 @@ Without it the join screen still works via "צילום קוד QR" (photo of the 
 - `ALLOWED_NETWORKS` – CIDRs counted as school Wi-Fi (default: loopback + private ranges, so the demo works anywhere; set e.g. `192.168.1.0/24` for the real class).
 - Put settings in a local `.env` file (copy `.env.example`; it is git-ignored) or set them as real environment variables (hosting dashboard). Real env vars win over `.env`.
 - `GEMINI_API_KEY` (+ optional `GEMINI_MODEL`, default `gemini-3.8-flash`, and `GEMINI_FALLBACK_MODEL`, comma separated, default `gemini-3.6-flash,gemini-3.5-flash-lite`, empty to disable; free key from https://aistudio.google.com/apikey) – enables real AI: headcount from photo, lecture summary, homework deep review. Without it: local fallbacks (headcount shows "not available", extractive summary, similarity-based review).
-- AI privacy: photos, transcripts and homework text are sent to Google. E-mails, phone numbers and 9-digit IDs are masked and photo metadata is dropped (needs Pillow), but names inside the text are not. On Google's free tier people may review this data and it may be used to improve Google's products – use a billed project for real students.
+- AI privacy: photos, lecture audio, transcripts and homework text are sent to Google. E-mails, phone numbers and 9-digit IDs are masked and photo metadata is dropped (needs Pillow), but names inside the text are not. On Google's free tier people may review this data and it may be used to improve Google's products – use a billed project for real students.
 - `SC_DATA` – data folder (DB + uploads). `SECRET_KEY` – session key (change for real use).
 
+## Long lecture recordings (MP4 → summary)
+The teacher picks one file and presses the upload button. No manual audio extraction or splitting.
+
+1. The browser uploads it in 5 MB pieces, with a progress bar and automatic retries. After a dropped connection or a closed tab, choosing the same file again continues the upload (unfinished uploads are kept 48 hours).
+2. A background worker extracts mono 16 kHz audio with ffmpeg, in 10 minute MP3 chunks (`media.py`).
+3. Each chunk is transcribed by Gemini, then the whole transcript is summarized (`jobs.py`). A teacher-supplied transcript skips steps 2-3's transcription.
+4. The page shows the progress. Temporary AI errors and quota limits are retried automatically (waits of 1 to 30 minutes); finished chunks are kept, so "נסו שוב" continues where it stopped. After a server restart a job resumes within about 90 seconds (once the server runs and, if not started with `python app.py`, someone opens the summaries page).
+
+Settings (all optional): `MAX_RECORDING_MB` (4096), `TRANSCRIBE_CHUNK_SECONDS` (600), `TRANSCRIBE_PAUSE_SECONDS` (2), `FFMPEG_TIMEOUT` (3600), `FFMPEG_PATH` (default: system ffmpeg, else the one from `imageio-ffmpeg`).
+
+- **Quota:** a 90 minute lecture takes 10 AI requests (9 chunks + 1 summary), more if there are retries. Free-tier daily limits are small; check yours in Google AI Studio. Longer chunks (900) mean fewer requests.
+- **Disk:** recordings are kept, so leave room for them (plus 200 MB spare, which is checked before an upload starts). Deleting a recording deletes its files.
+- **Behind a proxy:** allow request bodies of at least 6 MB (nginx: `client_max_body_size 10m;`, its default of 1 MB would block uploads).
+- **Privacy:** the lecture audio is sent to Google as it is. Voices and spoken names cannot be masked; tell participants, and use a billed project for real classes.
+
 ## Known limits (demo scope)
-- Lecture summaries work from a transcript (txt/vtt/srt, e.g. exported from Zoom/Meet); audio/video is not transcribed.
+- Audio / video is transcribed and summarized only with a `GEMINI_API_KEY`. Without one, summaries need a transcript file.
+- The recording worker is a thread inside the web server: it needs a long-running server and a persistent disk (not serverless hosting).
 - No CSRF tokens; use only on a trusted classroom network.
 
 ## Tests
@@ -43,6 +59,7 @@ Without it the join screen still works via "צילום קוד QR" (photo of the 
     python -m unittest discover -s tests -v
 
 Test plan / design: `docs/` (STP, STD). Files in `tests/`:
+- `test_long_recordings.py` – chunked upload, ffmpeg extraction (real ffmpeg) and the background job (AI faked).
 - `test_app.py` – original logic tests + Gemini client (the network is mocked; no key needed).
 - `test_schedule_and_homework.py` – course hours / overlap rules and homework boxes.
 - `test_stp_unit.py` – STP U-01..U-20; `test_stp_logic.py` – new STP logic cases (L-06..L-26);

@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import random
+import shutil
 import socket
 import sqlite3
 import string
@@ -22,12 +23,17 @@ from werkzeug.utils import secure_filename
 
 import env_loader  # noqa: F401  (loads .env into os.environ; must come before ai)
 import ai
+import jobs
+import media as media_tools
+import uploads
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("SC_DATA", os.path.join(BASE, "data"))
 UPLOADS = os.path.join(DATA, "uploads")
 DB_PATH = os.path.join(DATA, "classroom.db")
+PARTIAL = os.path.join(DATA, "partial")  # unfinished chunked uploads (never served)
 os.makedirs(UPLOADS, exist_ok=True)
+jobs.configure(DB_PATH, UPLOADS, os.path.join(DATA, "jobs"))
 
 ATTENDANCE_SECONDS = 10 * 60
 Q_ANSWER, Q_REVEAL = 10, 5  # poll timings (seconds)
@@ -113,6 +119,13 @@ def init_db():
     c.executescript(SCHEMA)
     if "end_time" not in [r[1] for r in c.execute("PRAGMA table_info(courses)")]:
         c.execute("ALTER TABLE courses ADD COLUMN end_time TEXT")  # databases from before end_time
+    have = [r[1] for r in c.execute("PRAGMA table_info(recordings)")]
+    for col, kind in (("title", "TEXT"), ("status", "TEXT"), ("stage", "TEXT"),
+                      ("done", "INT DEFAULT 0"), ("total", "INT DEFAULT 0"), ("error", "TEXT"),
+                      ("attempts", "INT DEFAULT 0"), ("next_try", "REAL DEFAULT 0"),
+                      ("heartbeat", "REAL DEFAULT 0")):
+        if col not in have:  # databases from before background processing
+            c.execute("ALTER TABLE recordings ADD COLUMN %s %s" % (col, kind))
     for cid, start in c.execute("SELECT id, time FROM courses WHERE end_time IS NULL").fetchall():
         c.execute("UPDATE courses SET end_time=? WHERE id=?", (default_end(start), cid))
     c.commit()
@@ -228,10 +241,11 @@ def save_upload(file):
     return name
 
 
-def read_text(path):
+def read_text(path, limit=200000):
+    """limit: bytes to read, None = the whole file (lecture transcripts)."""
     try:
         with open(path, "rb") as f:
-            return f.read(200000).decode("utf-8", errors="ignore")
+            return f.read(-1 if limit is None else limit).decode("utf-8", errors="ignore")
     except OSError:
         return ""
 
@@ -779,23 +793,145 @@ def poll_review(pid):
 
 
 # -------------------------------------------------------------- recordings
+SYNC_SUMMARY_CHARS = 20000  # longer transcripts are summarized in the background
+
+
+def job_message(r):
+    """Hebrew status line of a recording, or "" when there is nothing to report."""
+    if r["status"] == "queued":
+        if r["stage"] == "waiting":
+            return "שירות ה-AI עמוס כרגע. העיבוד ימשיך אוטומטית בעוד כמה דקות."
+        return "ממתין בתור לעיבוד..."
+    if r["status"] == "processing":
+        if r["stage"] == "transcribe":
+            return "מתמלל את ההרצאה: חלק %d מתוך %d..." % (r["done"] + 1, r["total"])
+        if r["stage"] == "summary":
+            return "כותב את הסיכום..."
+        return "מחלץ את האודיו מההקלטה..."
+    if r["status"] == "error":
+        return r["error"] or "העיבוד נכשל."
+    if r["status"] == "done":
+        return "הסיכום מוכן ✔"
+    return ""
+
+
+def transcript_upload():
+    """(saved name or None, error message or None) for the optional transcript field."""
+    tr = request.files.get("transcript")
+    if not tr or not tr.filename:
+        return None, None
+    ext = tr.filename.rsplit(".", 1)[-1].lower()
+    if ext not in ("txt", "vtt", "srt"):
+        return None, "תמלול חייב להיות קובץ txt, vtt או srt"
+    name = "%s_transcript.%s" % (uuid.uuid4().hex[:10], ext)
+    tr.save(os.path.join(UPLOADS, name))
+    return name, None
+
+
+def recording_name(ext):
+    return "%s_recording.%s" % (uuid.uuid4().hex[:10], ext)
+
+
+def add_recording(cid, filename, original, transcript):
+    """Saves the row and, when AI is configured, starts summarizing right away."""
+    rid = run("INSERT INTO recordings(course_id,filename,transcript,uploaded,title) "
+              "VALUES(?,?,?,?,?)", cid, filename, transcript, time.time(), original[:200])
+    if ai.ai_enabled():
+        jobs.enqueue(rid)
+    return rid
+
+
 @app.route("/course/<int:cid>/summaries", methods=["GET", "POST"])
 @login_required
 def summaries(cid):
     c = course_access(cid)
-    if request.method == "POST":
+    if request.method == "POST":  # plain form upload, used when JavaScript is unavailable
         if not is_teacher():
             abort(403)
-        rec, tr = request.files.get("recording"), request.files.get("transcript")
+        rec = request.files.get("recording")
         if not rec or not rec.filename:
             flash("לא נבחרה הקלטה", "error")
+        elif not uploads.extension(rec.filename):
+            flash("סוג הקובץ לא נתמך. יש לבחור קובץ וידאו או אודיו.", "error")
         else:
-            tname = save_upload(tr) if tr and tr.filename else None
-            run("INSERT INTO recordings(course_id,filename,transcript,uploaded) VALUES(?,?,?,?)",
-                cid, save_upload(rec), tname, time.time())
+            tname, problem = transcript_upload()
+            if problem:
+                flash(problem, "error")
+            else:
+                name = recording_name(uploads.extension(rec.filename))
+                rec.save(os.path.join(UPLOADS, name))
+                add_recording(cid, name, rec.filename, tname)
         return redirect(url_for("summaries", cid=cid))
     recs = q("SELECT * FROM recordings WHERE course_id=? ORDER BY id DESC", cid)
-    return render_template("summaries.html", c=c, recs=recs)
+    if any(r["status"] in jobs.ACTIVE for r in recs):
+        jobs.start_worker()
+    return render_template("summaries.html", c=c, recs=recs, job_message=job_message,
+                           max_mb=uploads.MAX_BYTES // 1048576,
+                           ffmpeg_ok=bool(media_tools.ffmpeg_path()))
+
+
+@app.errorhandler(uploads.UploadError)
+def upload_error(e):
+    return jsonify(error=str(e), **e.extra), e.status
+
+
+@app.route("/course/<int:cid>/upload", methods=["POST"])
+@login_required
+def upload_start(cid):
+    course_access(cid, teacher_only=True)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    args = (PARTIAL, g.user["id"], cid, str(data.get("filename", "")), data.get("size"),
+            data.get("modified"))
+    upload_id, received = uploads.start(*args)
+    # If the answer to "finish" got lost, the browser asks again: do not upload it all twice.
+    done = uploads.finished(PARTIAL, upload_id)
+    if done and q("SELECT 1 FROM recordings WHERE id=? AND filename=?", *done, one=True):
+        uploads.discard(PARTIAL, upload_id)
+        return jsonify(recording=done[0])
+    return jsonify(id=upload_id, received=received, chunk=uploads.CHUNK_BYTES)
+
+
+@app.route("/course/<int:cid>/upload/<upload_id>", methods=["PUT"])
+@login_required
+def upload_chunk(cid, upload_id):
+    course_access(cid, teacher_only=True)
+    offset = request.args.get("offset", type=int)
+    return jsonify(received=uploads.append(PARTIAL, upload_id, g.user["id"], offset,
+                                           request.stream, request.content_length))
+
+
+@app.route("/course/<int:cid>/upload/<upload_id>/finish", methods=["POST"])
+@login_required
+def upload_finish(cid, upload_id):
+    course_access(cid, teacher_only=True)
+    info = uploads.info(PARTIAL, upload_id, g.user["id"])
+    if info["cid"] != cid:
+        abort(404)
+    tname, problem = transcript_upload()
+    if problem:
+        return jsonify(error=problem), 400
+    name = recording_name(uploads.extension(info["filename"]))
+    try:
+        uploads.finish(PARTIAL, upload_id, g.user["id"], os.path.join(UPLOADS, name))
+    except uploads.UploadError:
+        if tname:
+            os.remove(os.path.join(UPLOADS, tname))
+        raise
+    rid = add_recording(cid, name, info["filename"], tname)
+    uploads.remember(PARTIAL, upload_id, rid, name)
+    return jsonify(recording=rid)
+
+
+@app.route("/course/<int:cid>/summaries/status")
+@login_required
+def summaries_status(cid):
+    course_access(cid)
+    recs = q("SELECT * FROM recordings WHERE course_id=?", cid)
+    if any(r["status"] in jobs.ACTIVE for r in recs):
+        jobs.start_worker()  # also resumes jobs left over from before a restart
+    return jsonify({str(r["id"]): dict(status=r["status"], message=job_message(r)) for r in recs})
 
 
 def get_rec(rid):
@@ -809,13 +945,34 @@ def recording_summary(rid):
     r, c = get_rec(rid)
     if r["summary"] and not ai.is_failed_summary(r["summary"]):
         return jsonify(summary=r["summary"], saved=True)
-    text = read_text(os.path.join(UPLOADS, r["transcript"])) if r["transcript"] else ""
+    # Long work runs in the background. It starts here for recordings without a transcript
+    # (such as ones uploaded before this feature); after a failure only the teacher restarts it.
+    if r["status"] in jobs.ACTIVE or r["status"] == "error":
+        return jsonify(summary=job_message(r), saved=False)
+    if ai.ai_enabled() and not r["transcript"]:
+        jobs.enqueue(rid)
+        return jsonify(summary="העיבוד התחיל. בהרצאה ארוכה הוא נמשך כמה דקות; "
+                               "ההתקדמות מוצגת ליד ההקלטה.", saved=False)
+    text = read_text(os.path.join(UPLOADS, r["transcript"]), None) if r["transcript"] else ""
+    if ai.ai_enabled() and len(text) > SYNC_SUMMARY_CHARS:  # too slow for a waiting request
+        jobs.enqueue(rid)
+        return jsonify(summary="הסיכום בהכנה. ההתקדמות מוצגת ליד ההקלטה.", saved=False)
     summary = ai.summarize_lecture(text)
     # the "no transcript" notice and AI-failure stand-ins are not cached as real summaries
     saved = bool(text.strip()) and not ai.is_failed_summary(summary)
     if saved:
         run("UPDATE recordings SET summary=? WHERE id=?", summary, rid)
     return jsonify(summary=summary, saved=saved)
+
+
+@app.route("/recording/<int:rid>/retry", methods=["POST"])
+@login_required
+def recording_retry(rid):
+    r, c = get_rec(rid)
+    course_access(c["id"], teacher_only=True)
+    if r["status"] == "error" and ai.ai_enabled():
+        jobs.enqueue(rid)
+    return redirect(url_for("summaries", cid=c["id"]))
 
 
 @app.route("/recording/<int:rid>/summary.txt")
@@ -832,6 +989,14 @@ def recording_delete(rid):
     r, c = get_rec(rid)
     course_access(c["id"], teacher_only=True)
     run("DELETE FROM recordings WHERE id=?", rid)
+    # recordings are large: free the disk space too (a running job notices the missing row)
+    for name in (r["filename"], r["transcript"]):
+        if name:
+            try:
+                os.remove(os.path.join(UPLOADS, name))
+            except OSError:
+                pass
+    shutil.rmtree(jobs.work_dir(rid, r["filename"]), ignore_errors=True)
     return redirect(url_for("summaries", cid=c["id"]))
 
 
@@ -991,6 +1156,13 @@ def media(name):
     abort(404)
 
 
+@app.errorhandler(413)
+def too_large(_):
+    message = "הקובץ גדול מדי להעלאה בדרך זו."
+    return ("<!doctype html><html lang='he' dir='rtl'><meta charset='utf-8'>"
+            "<p>%s <a href='javascript:history.back()'>חזרה</a></p>" % message), 413
+
+
 @app.route("/sw.js")
 def service_worker():
     resp = send_from_directory(os.path.join(BASE, "static"), "sw.js")
@@ -1006,5 +1178,6 @@ def inject():
 init_db()
 
 if __name__ == "__main__":
+    jobs.start_worker()  # continue jobs that a restart interrupted
     ctx = "adhoc" if os.environ.get("HTTPS") == "1" else None  # needs: pip install cryptography
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False, ssl_context=ctx)
