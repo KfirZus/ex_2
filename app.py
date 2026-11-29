@@ -22,6 +22,7 @@ from werkzeug.utils import secure_filename
 
 import env_loader  # noqa: F401  (loads .env into os.environ; must come before ai)
 import ai
+import submission_review
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("SC_DATA", os.path.join(BASE, "data"))
@@ -906,8 +907,12 @@ def box(bid):
         else:
             f = request.files.get("work")
             if f and f.filename:
+                try:
+                    text = submission_review.text_of_upload(f)
+                except submission_review.SubmissionFileError as e:
+                    flash(str(e), "error")
+                    return redirect(url_for("box", bid=bid))
                 name = save_upload(f)
-                text = read_text(os.path.join(UPLOADS, name))
                 db().execute("DELETE FROM submissions WHERE box_id=? AND user_id=?", (bid, g.user["id"]))
                 run("INSERT INTO submissions(box_id,user_id,filename,orig,ts,text) VALUES(?,?,?,?,?,?)",
                     bid, g.user["id"], name, f.filename, time.time(), text)
@@ -933,19 +938,23 @@ def submission(sid):
         abort(403)
     owner = q("SELECT name FROM users WHERE id=?", s["user_id"], one=True)["name"]
     return render_template("submission.html", s=s, b=b, c=c, owner=owner,
-                           label=late_label(b, s["ts"]))
+                           label=late_label(b, s["ts"]), kind=submission_review.kind_of(s))
 
 
-@app.route("/submission/<int:sid>/review", methods=["POST"])
+@app.route("/submission/<int:sid>/review", methods=["POST"], endpoint="submission_review")
 @login_required
-def submission_review(sid):
+def submission_review_ai(sid):
     s = q("SELECT * FROM submissions WHERE id=?", sid, one=True) or abort(404)
     b, c = get_box(s["box_id"])
     if not is_teacher() and s["user_id"] != g.user["id"]:
         abort(403)
-    others = [("עבודה %d" % (i + 1), r["text"] or "") for i, r in enumerate(q(
-        "SELECT text FROM submissions WHERE box_id=? AND id!=?", s["box_id"], sid))]
-    return jsonify(review=ai.review_homework("", s["text"] or "", others))
+    peers = q("SELECT id, filename, orig, text FROM submissions WHERE box_id=? AND id!=? ORDER BY ts",
+              s["box_id"], sid)
+    try:
+        review = submission_review.deep_review(s, peers, UPLOADS)
+    except submission_review.ReviewInputError as e:
+        return jsonify(error=str(e)), e.status
+    return jsonify(review=review)
 
 
 # ------------------------------------------------- tab 6: participants/export
@@ -1000,7 +1009,7 @@ def service_worker():
 
 @app.context_processor
 def inject():
-    return dict(ai_on=ai.ai_enabled())
+    return dict(ai_on=ai.ai_enabled(), work_accept=submission_review.submission_files.ACCEPT_ATTR)
 
 
 init_db()

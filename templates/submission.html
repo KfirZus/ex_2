@@ -5,23 +5,59 @@
 <span class="badge {{ 'late' if label[1] }}">{{ label[0] }}</span>
 <div class="card">
   <p><a href="{{ url_for('media', name=s.filename) }}">⬇ {{ s.orig }}</a> · {{ s.ts|dt }}</p>
-  {% if s.text and s.text.strip() %}<pre class="sum">{{ s.text[:6000] }}</pre>{% else %}<p class="muted">אין תצוגה מקדימה של הקובץ.</p>{% endif %}
+  {% if kind.type == 'github' %}<p>פרויקט GitHub: <a href="https://github.com/{{ kind.repo }}" target="_blank" rel="noopener noreferrer">{{ kind.repo }}</a></p>
+  <p class="muted">בעת סקירה מעמיקה ייקראו מהריפוזיטורי מבנה התיקיות, ה-README וקבצי הקוד העיקריים.</p>
+  {% elif s.text and s.text.strip() %}<pre class="sum">{{ s.text[:6000] }}</pre>{% else %}<p class="muted">אין תצוגה מקדימה של הקובץ.</p>{% endif %}
 </div>
-{% if ai_on %}<p class="muted">בעת סקירה מעמיקה, טקסט העבודה ועבודות אחרות להשוואה נשלחים לשירות ה-AI של Google.</p>{% endif %}
+{% if ai_on %}<p class="muted">בעת סקירה מעמיקה, תוכן העבודה{{ ' (כולל קבצי הפרויקט מ-GitHub)' if kind.type == 'github' }} ועבודות אחרות להשוואה נשלחים לשירות ה-AI של Google.</p>{% endif %}
 <div id="modal" class="modal hidden"><div>
   <h2>סקירה מעמיקה</h2>
-  <pre class="sum" id="rev">מנתח...</pre>
-  <button class="gray" onclick="document.getElementById('modal').classList.add('hidden')">סגירה</button>
+  <ul class="review-steps" id="steps"></ul>
+  <pre class="sum" id="rev"></pre>
+  <button class="gray" id="mclose">סגירה</button>
 </div></div>
 <div class="sticky-bottom"><button id="rbtn">AI סקירה מעמיקה ע"י</button></div>
 {% endblock %}
 {% block scripts %}
 <script>
-document.getElementById('rbtn').onclick = async () => {
-  const m = document.getElementById('modal'), p = document.getElementById('rev');
-  p.textContent = 'מנתח...'; m.classList.remove('hidden');
-  const r = await postJSON('{{ url_for("submission_review", sid=s.id) }}');
-  p.textContent = r.ok ? r.data.review : 'אירעה שגיאה, נסו שוב.';
-};
+(() => {
+  const btn = document.getElementById('rbtn'), m = document.getElementById('modal'),
+        p = document.getElementById('rev'), list = document.getElementById('steps');
+  const label = btn.textContent;
+  // one request does all the work, so the steps advance on a timer and all finish on the answer
+  const steps = [
+    {% if kind.type == 'github' %}['קריאת הפרויקט מ-GitHub (מבנה, README וקבצי קוד)...', 0],
+    {% else %}['חילוץ התוכן מהקובץ...', 0],{% endif %}
+    ['איסוף הגשות אחרות להשוואה...', {{ 9000 if kind.type == 'github' else 1500 }}],
+    ['ממתין לתשובת ה-AI...', {{ 12000 if kind.type == 'github' else 3000 }}],
+  ];
+  let timers = [];
+  function show(i){
+    list.innerHTML = '';
+    steps.forEach(([text], j) => {
+      const li = document.createElement('li');
+      li.textContent = text; li.className = j < i ? 'done' : j === i ? 'now' : '';
+      list.appendChild(li);
+    });
+  }
+  function finish(){ timers.forEach(clearTimeout); timers = []; list.innerHTML = '';
+                     btn.disabled = false; btn.textContent = label; }
+  document.getElementById('mclose').onclick = () => m.classList.add('hidden');
+  btn.onclick = async () => {
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = 'מנתח...';
+    p.textContent = ''; p.classList.remove('review-error'); m.classList.remove('hidden');
+    show(0);
+    timers = steps.slice(1).map(([, at], i) => setTimeout(() => show(i + 1), at));
+    let r;
+    try { r = await postJSON('{{ url_for("submission_review", sid=s.id) }}'); }
+    catch (e) { r = {ok: false, data: null, offline: true}; }
+    finish();
+    if (r.ok && r.data && r.data.review) { p.textContent = r.data.review; return; }
+    p.classList.add('review-error');
+    p.textContent = (r.data && r.data.error) ||
+      (r.offline ? 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.' : 'אירעה שגיאה, נסו שוב.');
+  };
+})();
 </script>
 {% endblock %}

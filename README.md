@@ -3,7 +3,7 @@
 Implements the SRS "Smart Classroom Management Web Application" and Ex2 (I2SE).
 
 ## Run
-    pip install flask
+    pip install -r requirements.txt   # flask + pypdf (PDF homework); the rest is optional
     python seed_demo.py        # demo teacher/students/course (optional)
     python app.py              # http://<your-ip>:5000   (PORT=5055 to change)
 
@@ -31,6 +31,8 @@ Without it the join screen still works via "צילום קוד QR" (photo of the 
 - `ALLOWED_NETWORKS` – CIDRs counted as school Wi-Fi (default: loopback + private ranges, so the demo works anywhere; set e.g. `192.168.1.0/24` for the real class).
 - Put settings in a local `.env` file (copy `.env.example`; it is git-ignored) or set them as real environment variables (hosting dashboard). Real env vars win over `.env`.
 - `GEMINI_API_KEY` (+ optional `GEMINI_MODEL`, default `gemini-3.8-flash`, and `GEMINI_FALLBACK_MODEL`, comma separated, default `gemini-3.6-flash,gemini-3.5-flash-lite`, empty to disable; free key from https://aistudio.google.com/apikey) – enables real AI: headcount from photo, lecture summary, homework deep review. Without it: local fallbacks (headcount shows "not available", extractive summary, similarity-based review).
+- `GITHUB_TOKEN` (optional) – homework submitted as a `.txt` file with a GitHub repository link is read from GitHub for the AI deep review (folder tree, README and main code/config files, skipping `node_modules`, `.git`, binaries, lock files and files over 120 KB, cut to a length budget). Public repos need no token, but GitHub then allows 60 API requests per hour (2 per repository read, cached for 30 minutes); a token (no scopes needed for public repos) raises this to 5000 and allows private repos it can read.
+- Homework file types: PDF, Word (`.docx`; old `.doc` best effort) and `.txt` (plain text, or a GitHub link). Empty, damaged, password-protected or other files are refused at upload with a message.
 - AI privacy: photos, transcripts and homework text are sent to Google. E-mails, phone numbers and 9-digit IDs are masked and photo metadata is dropped (needs Pillow), but names inside the text are not. On Google's free tier people may review this data and it may be used to improve Google's products – use a billed project for real students.
 - `SC_DATA` – data folder (DB + uploads). `SECRET_KEY` – session key (change for real use).
 
@@ -44,6 +46,7 @@ Without it the join screen still works via "צילום קוד QR" (photo of the 
 
 Test plan / design: `docs/` (STP, STD). Files in `tests/`:
 - `test_app.py` – original logic tests + Gemini client (the network is mocked; no key needed).
+- `test_submission_files.py` – PDF / Word / txt extraction, GitHub repository reading (mocked) and the AI deep-review input.
 - `test_schedule_and_homework.py` – course hours / overlap rules and homework boxes.
 - `test_stp_unit.py` – STP U-01..U-20; `test_stp_logic.py` – new STP logic cases (L-06..L-26);
   `test_stp_permissions.py` – P-01..P-18; `test_std_cases.py` – STD E-01, E-02, N-04..N-06.

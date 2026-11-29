@@ -18,7 +18,8 @@
   {% else %}
   <form method="post" enctype="multipart/form-data">
     <label>העבודה שלי</label>
-    <input type="file" name="work" required>
+    <input type="file" name="work" accept="{{ work_accept }}" required>
+    <p class="muted">ניתן להגיש PDF, Word (docx / doc), או קובץ טקסט (txt) שמכיל קישור לריפוזיטורי ב-GitHub.</p>
     {% if ai_on %}<p class="muted">טקסט העבודה עשוי להישלח לשירות ה-AI של Google לצורך סקירה; אין לכלול בו פרטים אישיים.</p>{% endif %}
     <button class="green">הגשה</button>
   </form>

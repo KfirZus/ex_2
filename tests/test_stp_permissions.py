@@ -156,13 +156,11 @@ class Roles(Baseline):
 class Injection(Baseline):
     XSS = "<script>alert(1)</script>"
 
-    @unittest.expectedFailure  # STP: expected to fail today (uploaded HTML served inline)
     def test_P11_uploaded_html_not_rendered_inline(self):
+        # fixed: homework accepts only pdf / docx / doc / txt, so HTML is refused at upload
         self.submit(self.s1, self.bid, "<html><body>" + self.XSS + "</body></html>", "evil.html")
-        name = one("SELECT filename FROM submissions WHERE user_id=?", self.uid("student1"))[0]
-        r = self.t.get("/media/" + name)
-        inline_html = r.mimetype in ("text/html", "image/svg+xml")
-        self.assertTrue("attachment" in r.headers.get("Content-Disposition", "") or not inline_html)
+        self.assertIn("סוג הקובץ אינו נתמך", self.s1.get("/box/%d" % self.bid).get_data(as_text=True))
+        self.assertFalse(any(f.endswith(".html") for f in os.listdir(m.UPLOADS)))
 
     def test_P12_markup_is_escaped_everywhere(self):
         x = self.XSS
