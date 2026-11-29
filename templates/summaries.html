@@ -4,23 +4,42 @@
 <h1>סיכום הרצאות</h1>
 {% if g.user.role == 'teacher' %}
 <div class="card">
-  <form method="post" enctype="multipart/form-data">
-    <label>הוספת הקלטה (וידאו/אודיו)</label>
-    <input type="file" name="recording" accept="video/*,audio/*" required>
-    <label>תמלול (אופציונלי: txt / vtt / srt) - משפר את הסיכום</label>
-    <input type="file" name="transcript" accept=".txt,.vtt,.srt">
-    {% if ai_on %}<p class="muted">בעת סיכום ההרצאה, התמלול נשלח לשירות ה-AI של Google.</p>{% endif %}
-    <button class="green">הוספת הקלטה</button>
+  <form method="post" enctype="multipart/form-data" id="up">
+    <label for="rec">בחרו את קובץ ההקלטה (למשל קובץ MP4 מ-Zoom)</label>
+    <input type="file" name="recording" id="rec" accept="video/*,audio/*,.mkv,.m4a" required>
+    <p class="muted">אין צורך לחלץ אודיו או לפצל את הקובץ. גודל מרבי: {{ max_mb }} MB.</p>
+    <details>
+      <summary>יש לי כבר קובץ תמלול (לא חובה)</summary>
+      <label for="tr">תמלול: txt / vtt / srt</label>
+      <input type="file" name="transcript" id="tr" accept=".txt,.vtt,.srt">
+    </details>
+    {% if not ai_on %}
+    <p class="flash error">שירות ה-AI לא מוגדר בשרת (חסר GEMINI_API_KEY), ולכן לא ייווצר סיכום אוטומטי להקלטת וידאו או אודיו.</p>
+    {% else %}
+    <p class="muted">ההקלטה נשמרת בשרת. לצורך תמלול וסיכום, האודיו (או קובץ התמלול) נשלח לשירות ה-AI של Google.</p>
+    {% if not ffmpeg_ok %}<p class="flash error">בשרת לא מותקן ffmpeg. יש להריץ: pip install -r requirements.txt</p>{% endif %}
+    {% endif %}
+    <button class="green" id="send">העלאה{{ ' וסיכום' if ai_on }}</button>
   </form>
+  <div id="upbox" class="hidden" aria-live="polite">
+    <progress id="bar" max="100" value="0" style="width:100%;height:24px"></progress>
+    <p id="upmsg"></p>
+    <button type="button" class="gray hidden" id="again">המשך העלאה</button>
+  </div>
 </div>
 {% endif %}
 {% for r in recs %}
 <div class="card">
   <div class="row"><b>הקלטה מתאריך {{ r.uploaded|dt }}</b></div>
-  {% if r.filename.lower().endswith(('.mp3','.wav','.m4a','.ogg')) %}
-    <audio controls style="width:100%" src="{{ url_for('media', name=r.filename) }}"></audio>
+  {% if r.title %}<div class="muted"><bdi>{{ r.title }}</bdi></div>{% endif %}
+  {% if r.filename.lower().endswith(('.mp3','.wav','.m4a','.ogg','.aac','.flac','.opus')) %}
+    <audio controls preload="none" style="width:100%" src="{{ url_for('media', name=r.filename) }}"></audio>
   {% else %}
-    <video controls style="width:100%;border-radius:10px" src="{{ url_for('media', name=r.filename) }}"></video>
+    <video controls preload="metadata" style="width:100%;border-radius:10px" src="{{ url_for('media', name=r.filename) }}"></video>
+  {% endif %}
+  <p class="job" data-id="{{ r.id }}" data-status="{{ r.status or '' }}" role="status">{{ job_message(r) }}</p>
+  {% if g.user.role == 'teacher' and r.status == 'error' and ai_on %}
+  <form method="post" action="{{ url_for('recording_retry', rid=r.id) }}"><button class="green">נסו שוב</button></form>
   {% endif %}
   <button onclick="summarize({{ r.id }})">סיכום הרצאה ע"י AI</button>
   {% if g.user.role == 'teacher' %}
@@ -57,5 +76,101 @@ async function summarize(id){
     s.textContent = 'אירעה שגיאה בחיבור לשרת, נסו שוב.';
   }
 }
+
+// Live status of recordings that are being processed in the background
+const active = st => st === 'queued' || st === 'processing';
+const jobEls = [...document.querySelectorAll('.job')];
+async function refresh(){
+  if (!jobEls.some(e => active(e.dataset.status))) return;
+  try {
+    const r = await fetch('{{ url_for("summaries_status", cid=c.id) }}');
+    const data = await r.json();
+    for (const e of jobEls) {
+      const j = data[e.dataset.id]; if (!j) continue;
+      const was = e.dataset.status;
+      e.textContent = j.message; e.dataset.status = j.status || '';
+      // reload once a job ends, to show the retry button (but never interrupt an upload)
+      if (active(was) && j.status === 'error' && !uploading) location.reload();
+    }
+  } catch (err) { /* offline for a moment: try again on the next tick */ }
+}
+let uploading = false;
+setInterval(refresh, 4000);
+
+{% if g.user.role == 'teacher' %}
+// Upload in small pieces: progress bar, automatic retries, resume after a dropped connection
+const form = document.getElementById('up'), box = document.getElementById('upbox');
+const bar = document.getElementById('bar'), upmsg = document.getElementById('upmsg');
+const again = document.getElementById('again'), send = document.getElementById('send');
+const BASE_URL = '{{ url_for("upload_start", cid=c.id) }}';
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+window.addEventListener('beforeunload', e => { if (uploading) { e.preventDefault(); e.returnValue = ''; } });
+
+class Refused extends Error {}  // the server said no: repeating the request will not help
+async function request(url, options){
+  const r = await fetch(url, Object.assign({redirect: 'manual'}, options));
+  if (r.type === 'opaqueredirect') throw new Refused('פג תוקף החיבור. התחברו מחדש ובחרו את אותו קובץ.');
+  let data = null; try { data = await r.json(); } catch (e) {}
+  if (r.ok && data) return data;
+  if (r.status === 409 && data) return data;  // tells us where to continue from
+  if (r.status === 507 || (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429))
+    throw new Refused((data && data.error) || 'ההעלאה נדחתה (שגיאה ' + r.status + ').');
+  throw new Error('temporary');
+}
+
+async function upload(){
+  const file = document.getElementById('rec').files[0];
+  const transcript = document.getElementById('tr').files[0];
+  if (!file || uploading) return;
+  uploading = true; send.disabled = true;
+  box.classList.remove('hidden'); again.classList.add('hidden');
+  upmsg.textContent = 'מתחיל להעלות...';
+  let lock = null;
+  try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try {
+    const start = () => request(BASE_URL, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({filename: file.name, size: file.size, modified: file.lastModified})});
+    let up = null, sent = 0, failures = 0;
+    for (;;) {
+      try {
+        if (!up) { up = await start(); if (up.recording) break; sent = up.received; }
+        if (sent < file.size) {
+          const res = await request(BASE_URL + '/' + up.id + '?offset=' + sent, {method: 'PUT',
+            headers: {'Content-Type': 'application/octet-stream'},
+            body: file.slice(sent, sent + up.chunk)});
+          sent = res.received;
+        } else {
+          const body = new FormData();
+          if (transcript) body.append('transcript', transcript);
+          const res = await request(BASE_URL + '/' + up.id + '/finish', {method: 'POST', body});
+          if (res.recording) break;
+          sent = res.received;
+        }
+        failures = 0;
+        bar.value = Math.floor(100 * sent / file.size);
+        upmsg.textContent = 'מעלה: ' + bar.value + '% — נא להשאיר את הדף פתוח.';
+      } catch (e) {
+        if (e instanceof Refused) throw e;
+        if (++failures > 20) throw new Refused('אין חיבור לשרת.');
+        up = null;  // ask the server again how much it has
+        upmsg.textContent = 'החיבור נקטע. מנסה שוב אוטומטית...';
+        await sleep(Math.min(1000 * failures, 15000));
+      }
+    }
+    uploading = false;
+    upmsg.textContent = 'ההעלאה הסתיימה ✔';
+    location.reload();
+  } catch (e) {
+    uploading = false; send.disabled = false;
+    upmsg.textContent = (e instanceof Refused ? e.message : 'ההעלאה נכשלה.') +
+      ' מה שכבר הועלה נשמר: לחצו על "המשך העלאה".';
+    again.classList.remove('hidden');
+  } finally {
+    if (lock) lock.release().catch(() => {});
+  }
+}
+form.addEventListener('submit', e => { e.preventDefault(); upload(); });
+again.addEventListener('click', upload);
+{% endif %}
 </script>
 {% endblock %}
