@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block back %}<a href="{{ url_for('polls', cid=c.id) }}">← חזרה לסקרים</a>{% endblock %}
+{% block back %}<a href="{{ url_for('polls', course_id=course.id) }}">← חזרה לסקרים</a>{% endblock %}
 {% block content %}
-<h1>{{ p.title }}</h1>
+<h1>{{ poll.title }}</h1>
 <div class="card">
   <div class="row">
     <button class="small" id="next" title="הבאה">◀</button>
@@ -14,27 +14,30 @@
 {% endblock %}
 {% block scripts %}
 <script>
-const D = {{ data|tojson }};
-let i = 0;
+// One entry per question: {text, options, correct, counts, mine}
+const QUESTIONS = {{ questions|tojson }};
+let currentIndex = 0;
 function show(){
-  const q = D[i]; document.getElementById('pos').textContent = 'שאלה ' + (i+1) + ' מתוך ' + D.length;
-  document.getElementById('q').textContent = q.text;
+  const question = QUESTIONS[currentIndex];
+  document.getElementById('pos').textContent = 'שאלה ' + (currentIndex+1) + ' מתוך ' + QUESTIONS.length;
+  document.getElementById('q').textContent = question.text;
   const root = document.getElementById('opts'); root.replaceChildren();
-  const total = q.counts.reduce((a,b)=>a+b,0);
-  q.options.forEach((t, k) => {
-    const b = document.createElement('button'); b.className = 'opt'; b.disabled = true; b.style.opacity = 1;
-    if (q.correct === k) b.classList.add('correct');
-    if (q.mine === k) b.classList.add('mine');
-    b.append(document.createTextNode(t + (q.mine === k ? '  (התשובה שלך)' : '')));
-    const c = document.createElement('span'); c.className = 'cnt';
-    c.textContent = q.counts[k] + ' בחרו' + (total ? ' (' + Math.round(100*q.counts[k]/total) + '%)' : ''); b.append(c);
-    root.append(b);
+  const totalVotes = question.counts.reduce((sum, votes) => sum + votes, 0);
+  question.options.forEach((optionText, optionIndex) => {
+    const button = document.createElement('button'); button.className = 'opt'; button.disabled = true; button.style.opacity = 1;
+    if (question.correct === optionIndex) button.classList.add('correct');
+    if (question.mine === optionIndex) button.classList.add('mine');
+    button.append(document.createTextNode(optionText + (question.mine === optionIndex ? '  (התשובה שלך)' : '')));
+    const votes = document.createElement('span'); votes.className = 'cnt';
+    const share = totalVotes ? ' (' + Math.round(100*question.counts[optionIndex]/totalVotes) + '%)' : '';
+    votes.textContent = question.counts[optionIndex] + ' בחרו' + share; button.append(votes);
+    root.append(button);
   });
-  document.getElementById('prev').disabled = i === 0;
-  document.getElementById('next').disabled = i === D.length - 1;
+  document.getElementById('prev').disabled = currentIndex === 0;
+  document.getElementById('next').disabled = currentIndex === QUESTIONS.length - 1;
 }
-document.getElementById('prev').onclick = () => { if (i > 0) { i--; show(); } };
-document.getElementById('next').onclick = () => { if (i < D.length-1) { i++; show(); } };
+document.getElementById('prev').onclick = () => { if (currentIndex > 0) { currentIndex--; show(); } };
+document.getElementById('next').onclick = () => { if (currentIndex < QUESTIONS.length-1) { currentIndex++; show(); } };
 show();
 </script>
 {% endblock %}

@@ -7,6 +7,12 @@ import glob
 import os
 import shutil
 import subprocess
+import sys
+
+try:  # optional: an ffmpeg binary that pip installs, used when the system has none
+    import imageio_ffmpeg
+except ImportError:
+    imageio_ffmpeg = None
 
 CHUNK_SECONDS = max(30, int(os.environ.get("TRANSCRIBE_CHUNK_SECONDS", 600)))
 FFMPEG_TIMEOUT = int(os.environ.get("FFMPEG_TIMEOUT", 3600))
@@ -26,10 +32,11 @@ def ffmpeg_path():
     found = os.environ.get("FFMPEG_PATH") or shutil.which("ffmpeg")
     if found:
         return found
+    if imageio_ffmpeg is None:
+        return None
     try:
-        import imageio_ffmpeg
         return imageio_ffmpeg.get_ffmpeg_exe()
-    except (ImportError, RuntimeError):
+    except RuntimeError:
         return None
 
 
@@ -46,9 +53,10 @@ def _run(args, timeout):
         raise MediaError("חילוץ האודיו ארך זמן רב מדי והופסק.")
 
 
-def _failure(done):
-    log = done.stderr.decode("utf-8", "replace")
-    print("[ffmpeg]", log[-2000:])
+def _failure(finished_process):
+    """A Hebrew MediaError that explains why ffmpeg failed (the full log goes to the console)."""
+    log = finished_process.stderr.decode("utf-8", "replace")
+    print("[ffmpeg]", log[-2000:], file=sys.stderr)
     if "matches no streams" in log or "does not contain any stream" in log:
         return MediaError("בקובץ אין פס קול, ולכן אי אפשר לסכם אותו.")
     if "No space left" in log:
@@ -57,14 +65,15 @@ def _failure(done):
 
 
 def _encode(source, extra, target, segment_seconds=None):
+    """Converts `source` to small mono MP3 speech audio (split into segments if asked)."""
     args = ["-i", os.path.abspath(source)] + extra + [
         "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000",
         "-c:a", "libmp3lame", "-b:a", AUDIO_BITRATE]
     if segment_seconds:
         args += ["-f", "segment", "-segment_time", str(segment_seconds), "-reset_timestamps", "1"]
-    done = _run(args + [target], FFMPEG_TIMEOUT)
-    if done.returncode != 0:
-        raise _failure(done)
+    finished_process = _run(args + [target], FFMPEG_TIMEOUT)
+    if finished_process.returncode != 0:
+        raise _failure(finished_process)
 
 
 def split_audio(source, folder, seconds=None):
@@ -79,7 +88,7 @@ def split_audio(source, folder, seconds=None):
     # from the quota, and a model may invent text for it.
     if len(chunks) > 1 and os.path.getsize(chunks[-1]) < MIN_TAIL_BYTES:
         os.remove(chunks.pop())
-    if not chunks or not any(os.path.getsize(c) for c in chunks):
+    if not chunks or not any(os.path.getsize(chunk) for chunk in chunks):
         raise MediaError("בקובץ אין פס קול, ולכן אי אפשר לסכם אותו.")
     return chunks
 

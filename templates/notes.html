@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_t24.html" import time24 %}
-{% block back %}<a href="{{ url_for('course_home', cid=c.id) }}">← {{ c.name }}</a>{% endblock %}
+{% block back %}<a href="{{ url_for('course_home', course_id=course.id) }}">← {{ course.name }}</a>{% endblock %}
 {% block content %}
 <h1>הערות על השיעור</h1>
 {% if g.user.role == 'teacher' %}
@@ -9,12 +9,12 @@
   <form method="post">
     <label>נושא השיעור</label><input name="topic" required>
     <label>תאריך</label><input name="date" id="lesson_date" type="date" data-future="1" required>
-    <label>שעת תחילת תגובות</label>{{ time24('start', c.time, date_id='lesson_date', future=True) }}
+    <label>שעת תחילת תגובות</label>{{ time24('start', course.time, date_id='lesson_date', future=True) }}
     <button class="green">קביעת שיעור</button>
   </form>
 </div>
 {% endif %}
-{% for l in lessons %}
-  <a class="btn" href="{{ url_for('lesson', lid=l.id) }}">{{ l.topic }}<br><small>{{ l.date }} · {{ l.start }}</small></a>
+{% for scheduled_lesson in lessons %}
+  <a class="btn" href="{{ url_for('lesson', lesson_id=scheduled_lesson.id) }}">{{ scheduled_lesson.topic }}<br><small>{{ scheduled_lesson.date }} · {{ scheduled_lesson.start }}</small></a>
 {% else %}<div class="card muted">אין שיעורים עדיין.</div>{% endfor %}
 {% endblock %}

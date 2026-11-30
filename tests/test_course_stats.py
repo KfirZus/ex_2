@@ -15,7 +15,7 @@ class CourseStats(Fixture):
 
     def stats(self, username):
         with m.app.test_request_context():
-            g.user = m.q("SELECT * FROM users WHERE username=?", username, one=True)
+            g.user = m.query("SELECT * FROM users WHERE username=?", username, one=True)
             return m.course_stats(self.cid)
 
     def session(self, present, ago=3600, running=False):
@@ -66,7 +66,7 @@ class CourseStats(Fixture):
             b1, self.uid("student3"), "x", "x.txt", time.time(), "late")  # after the past due
         hw = self.stats("teacher")["hw"]
         self.assertEqual((hw["published"], hw["open"], hw["subs"], hw["rate"]), (2, 1, 3, 50))
-        rows = {r["b"]["id"]: r for r in hw["rows"]}
+        rows = {r["box"]["id"]: r for r in hw["rows"]}
         self.assertEqual((rows[b2]["note"], rows[b2]["open"]), ("2/3", True))
         self.assertEqual((rows[b1]["late"], rows[b1]["open"]), (1, False))
 
@@ -77,7 +77,7 @@ class CourseStats(Fixture):
         sql("INSERT INTO submissions(box_id,user_id,filename,orig,ts,text) VALUES(?,?,?,?,?,?)",
             late, self.uid("student1"), "x", "x.txt", time.time(), "x")
         hw = self.stats("student1")["hw"]
-        status = {r["b"]["id"]: r["status"] for r in hw["rows"]}
+        status = {r["box"]["id"]: r["status"] for r in hw["rows"]}
         self.assertEqual(status, {done: "done", late: "late", open_: "open", missed: "missed"})
         self.assertEqual((hw["published"], hw["submitted"], hw["late"], hw["open"], hw["missed"]),
                          (4, 2, 1, 1, 1))

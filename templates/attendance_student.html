@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block back %}<a href="{{ url_for('course_home', cid=c.id) }}">← {{ c.name }}</a>{% endblock %}
+{% block back %}<a href="{{ url_for('course_home', course_id=course.id) }}">← {{ course.name }}</a>{% endblock %}
 {% block content %}
 <h1>בדיקת נוכחות</h1>
 
@@ -12,35 +12,37 @@
 
 <button class="gray" onclick="toggle('att')">נוכחות</button>
 <div id="att" class="card hidden">
-  {% for s, present in history %}
-    <p>{% if present %}היית נוכח בתאריך {{ s.started|dt('%d/%m/%Y') }} בשעה {{ s.started|dt('%H:%M') }}
-       {% else %}לא היית נוכח בתאריך {{ s.started|dt('%d/%m/%Y') }} בשעה {{ s.started|dt('%H:%M') }}{% endif %}</p>
+  {% for att_session, was_present in history %}
+    <p>{% if was_present %}היית נוכח בתאריך {{ att_session.started|format_time('%d/%m/%Y') }} בשעה {{ att_session.started|format_time('%H:%M') }}
+       {% else %}לא היית נוכח בתאריך {{ att_session.started|format_time('%d/%m/%Y') }} בשעה {{ att_session.started|format_time('%H:%M') }}{% endif %}</p>
   {% else %}<p class="muted">עדיין אין נתוני נוכחות.</p>{% endfor %}
 </div>
 
 <button class="gray" onclick="toggle('pics')">תמונות כיתה</button>
 <div id="pics" class="hidden">
-  {% for p in photos %}
-  <div class="card photo"><img src="{{ url_for('media', name=p.filename) }}" alt="תמונת כיתה"><p>{{ p.taken|dt }}</p></div>
+  {% for photo in photos %}
+  <div class="card photo"><img src="{{ url_for('media', name=photo.filename) }}" alt="תמונת כיתה"><p>{{ photo.taken|format_time }}</p></div>
   {% else %}<div class="card muted">אין תמונות.</div>{% endfor %}
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-function toggle(id){document.getElementById(id).classList.toggle('hidden')}
-let left = 0;
+function toggle(elementId){document.getElementById(elementId).classList.toggle('hidden')}
+let secondsLeft = 0;
+// Every 3 seconds: ask the server whether a check is running and how long is left.
 async function poll(){
-  const s = await (await fetch('{{ url_for("attendance_status", cid=c.id) }}')).json();
-  left = s.remaining;
-  document.getElementById('status').textContent = s.active ? 'בדיקת נוכחות פעילה' : 'אין כרגע בדיקת נוכחות';
-  if (!s.active) document.getElementById('timer').textContent = '';
+  const status = await (await fetch('{{ url_for("attendance_status", course_id=course.id) }}')).json();
+  secondsLeft = status.remaining;
+  document.getElementById('status').textContent = status.active ? 'בדיקת נוכחות פעילה' : 'אין כרגע בדיקת נוכחות';
+  if (!status.active) document.getElementById('timer').textContent = '';
 }
-setInterval(()=>{ if(left>0){left--; document.getElementById('timer').textContent = mmss(left);} }, 1000);
+// Between server answers the timer counts down locally once a second.
+setInterval(()=>{ if(secondsLeft>0){secondsLeft--; document.getElementById('timer').textContent = mmss(secondsLeft);} }, 1000);
 setInterval(poll, 3000); poll();
 // Per the SRS: outside the Wi-Fi network / timer window the press does nothing.
 document.getElementById('checkin').onclick = async () => {
-  const r = await postJSON('{{ url_for("attendance_checkin", cid=c.id) }}');
-  if (r.data && r.data.ok) { document.getElementById('done').classList.remove('hidden'); setTimeout(()=>location.reload(), 1200); }
+  const result = await postJSON('{{ url_for("attendance_checkin", course_id=course.id) }}');
+  if (result.data && result.data.ok) { document.getElementById('done').classList.remove('hidden'); setTimeout(()=>location.reload(), 1200); }
 };
 </script>
 {% endblock %}

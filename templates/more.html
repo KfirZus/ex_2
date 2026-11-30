@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block back %}<a href="{{ url_for('course_home', cid=c.id) }}">← {{ c.name }}</a>{% endblock %}
+{% block back %}<a href="{{ url_for('course_home', course_id=course.id) }}">← {{ course.name }}</a>{% endblock %}
 {% block content %}
 <h1>הודעות ומשתתפים</h1>
 {% if g.user.role == 'teacher' %}
 <div class="card">
-  <a class="btn green" href="{{ url_for('attendance_export', cid=c.id) }}">⬇ הורדת גיליון נוכחות</a>
+  <a class="btn green" href="{{ url_for('attendance_export', course_id=course.id) }}">⬇ הורדת גיליון נוכחות</a>
   <form method="post">
     <label>הודעה לכיתה</label><textarea name="body" rows="3" required></textarea>
     <button>פרסום הודעה</button>
@@ -13,10 +13,10 @@
 {% endif %}
 <div class="card">
   <h2>הודעות</h2>
-  {% for a in ann %}
-  <div class="msg teacher">{{ a.body }}<br><small>{{ a.ts|dt }}</small>
+  {% for announcement in announcements %}
+  <div class="msg teacher">{{ announcement.body }}<br><small>{{ announcement.ts|format_time }}</small>
     {% if g.user.role == 'teacher' %}
-    <form method="post" action="{{ url_for('announcement_delete', cid=c.id, aid=a.id) }}"
+    <form method="post" action="{{ url_for('announcement_delete', course_id=course.id, announcement_id=announcement.id) }}"
           onsubmit="return confirm('האם את/ה בטוח/ה שתרצה למחוק את ההודעה?')">
       <button class="red small">מחיקה</button>
     </form>
@@ -26,6 +26,6 @@
 </div>
 <div class="card">
   <h2>משתתפים ({{ people|length }})</h2>
-  {% for p in people %}<div>{{ p.name }}</div>{% else %}<p class="muted">עדיין אין תלמידים בקורס.</p>{% endfor %}
+  {% for person in people %}<div>{{ person.name }}</div>{% else %}<p class="muted">עדיין אין תלמידים בקורס.</p>{% endfor %}
 </div>
 {% endblock %}

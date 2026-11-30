@@ -100,7 +100,6 @@ class Polls(Fixture):
         other = page_json(self.students[1].get("/poll/%d/review" % pid).get_data(as_text=True))
         self.assertIsNone(other[0]["mine"])
 
-    @unittest.expectedFailure  # STP: expected to fail today (state of a deleted poll -> 500)
     def test_L19_delete_poll_with_live_run(self):
         self.save_poll(Q4)
         pid = one("SELECT id FROM polls")[0]
@@ -179,7 +178,7 @@ class Persistence(Fixture):
         self.submit(self.s1, bid, "work")
         code = ("import app\n"
                 "with app.app.app_context():\n"
-                "    print([app.q('SELECT COUNT(*) n FROM %s' % t, one=True)['n'] for t in "
+                "    print([app.query('SELECT COUNT(*) n FROM %s' % t, one=True)['n'] for t in "
                 "('att_records','comments','submissions')])")
         env = dict(os.environ, SC_DATA=m.DATA)
         out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, capture_output=True,

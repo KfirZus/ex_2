@@ -95,7 +95,6 @@ class U07_U08_Network(unittest.TestCase):
                          ("8.8.8.8", False), ("not-an-ip", False)):
             self.assertEqual(self.on_net(addr), ok, addr)
 
-    @unittest.expectedFailure  # STP: expected to fail today (defect D-01)
     def test_U08_forwarded_header_does_not_bypass(self):
         self.assertFalse(self.on_net("8.8.8.8", {"X-Forwarded-For": "192.168.1.5"}))
 
@@ -152,7 +151,6 @@ class U12_U16_Ai(unittest.TestCase):
         self.assertLess(ai.similarity(t, "qqqq wwww zzzz xxxx yyyy"), 30)
         self.assertEqual(ai.similarity("", "some text"), 0)
 
-    @unittest.expectedFailure  # new defect found by U-14: two empty texts score 50 (difflib ratio 1.0)
     def test_U14_similarity_both_empty(self):
         self.assertEqual(ai.similarity("", ""), 0)
 
@@ -184,17 +182,14 @@ class U17_PollAnswerInput(Fixture):
     def answer(self, body):
         return self.s1.post("/poll-run/%d/answer" % self.rid, json=body)
 
-    @unittest.expectedFailure  # STP: expected to fail today (int("abc") -> 500)
     def test_U17_non_numeric_opt(self):
         self.assertEqual(self.answer({"opt": "abc"}).status_code, 400)
         self.assertEqual(count("answers"), 0)
 
-    @unittest.expectedFailure  # STP: expected to fail today (out-of-range opt is stored)
     def test_U17_out_of_range_opt(self):
         self.assertEqual(self.answer({"opt": 99}).status_code, 400)
         self.assertEqual(count("answers"), 0)
 
-    @unittest.expectedFailure  # STP: expected to fail today (missing opt stored as -1)
     def test_U17_missing_opt(self):
         self.assertEqual(self.answer({}).status_code, 400)
         self.assertEqual(count("answers"), 0)
@@ -221,10 +216,10 @@ class U18_DueDateInput(Fixture):
 
 class U19_Fmt(unittest.TestCase):
     def test_U19_fmt(self):
-        self.assertEqual(m.fmt(0), "")
-        self.assertEqual(m.fmt(None), "")
+        self.assertEqual(m.format_timestamp(0), "")
+        self.assertEqual(m.format_timestamp(None), "")
         ts = datetime(2026, 3, 5, 9, 7).timestamp()
-        self.assertEqual(m.fmt(ts), "05/03/2026 09:07")
+        self.assertEqual(m.format_timestamp(ts), "05/03/2026 09:07")
 
 
 class U20_PollSaveInput(Fixture):

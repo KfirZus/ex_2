@@ -10,9 +10,10 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 {% from "_icons.html" import icon with context %}
-{% set ep = request.endpoint %}
+{% set endpoint = request.endpoint %}
 {# Course sub-navigation appears on every page of a course the user is in ("join" shows a course they have not joined yet). #}
-{% set in_course = g.user and c is defined and c and ep != 'join' %}
+{% set in_course = g.user and course is defined and course and endpoint != 'join' %}
+{# Each tab: (endpoint, icon name, full label, short label for phones, endpoints that highlight it) #}
 {% set sections = [
   ('attendance', 'attendance', 'בדיקת נוכחות', 'נוכחות', ['attendance']),
   ('notes', 'notes', 'הערות על השיעור', 'הערות', ['notes', 'lesson']),
@@ -27,18 +28,18 @@
   <a class="side-brand" href="{{ url_for('index') }}"><span class="logo">🎓</span> כיתה חכמה</a>
   <nav class="nav" aria-label="ניווט ראשי">
     {% if in_course %}
-      <a class="nav-i hide-sm{{ ' on' if ep == 'courses' }}" href="{{ url_for('courses') }}">{{ icon('book') }}<span class="nl">הקורסים שלי</span></a>
-      <div class="nav-h">{{ c.name }}</div>
-      <a class="nav-i{{ ' on' if ep in ('course_home', 'add_people') }}" href="{{ url_for('course_home', cid=c.id) }}">{{ icon('home') }}<span class="nl">דף הקורס</span><span class="ns">ראשי</span></a>
-      {% for key, ic, label, short, eps in sections %}
-      <a class="nav-i{{ ' on' if ep in eps }}" href="{{ url_for(key, cid=c.id) }}">{{ icon(ic) }}<span class="nl">{{ label }}</span><span class="ns">{{ short }}</span></a>
+      <a class="nav-i hide-sm{{ ' on' if endpoint == 'courses' }}" href="{{ url_for('courses') }}">{{ icon('book') }}<span class="nl">הקורסים שלי</span></a>
+      <div class="nav-h">{{ course.name }}</div>
+      <a class="nav-i{{ ' on' if endpoint in ('course_home', 'add_people') }}" href="{{ url_for('course_home', course_id=course.id) }}">{{ icon('home') }}<span class="nl">דף הקורס</span><span class="ns">ראשי</span></a>
+      {% for section_endpoint, icon_name, label, short_label, highlight_endpoints in sections %}
+      <a class="nav-i{{ ' on' if endpoint in highlight_endpoints }}" href="{{ url_for(section_endpoint, course_id=course.id) }}">{{ icon(icon_name) }}<span class="nl">{{ label }}</span><span class="ns">{{ short_label }}</span></a>
       {% endfor %}
     {% else %}
-      <a class="nav-i{{ ' on' if ep == 'courses' }}" href="{{ url_for('courses') }}">{{ icon('book') }}<span class="nl">הקורסים שלי</span><span class="ns">קורסים</span></a>
+      <a class="nav-i{{ ' on' if endpoint == 'courses' }}" href="{{ url_for('courses') }}">{{ icon('book') }}<span class="nl">הקורסים שלי</span><span class="ns">קורסים</span></a>
       {% if g.user.role == 'teacher' %}
-      <a class="nav-i{{ ' on' if ep == 'course_new' }}" href="{{ url_for('course_new') }}">{{ icon('plus') }}<span class="nl">קורס חדש</span><span class="ns">קורס חדש</span></a>
+      <a class="nav-i{{ ' on' if endpoint == 'course_new' }}" href="{{ url_for('course_new') }}">{{ icon('plus') }}<span class="nl">קורס חדש</span><span class="ns">קורס חדש</span></a>
       {% else %}
-      <a class="nav-i{{ ' on' if ep == 'join' }}" href="{{ url_for('join') }}">{{ icon('plus') }}<span class="nl">הצטרפות לקורס</span><span class="ns">הצטרפות</span></a>
+      <a class="nav-i{{ ' on' if endpoint == 'join' }}" href="{{ url_for('join') }}">{{ icon('plus') }}<span class="nl">הצטרפות לקורס</span><span class="ns">הצטרפות</span></a>
       {% endif %}
     {% endif %}
   </nav>
@@ -57,42 +58,46 @@
   {% endif %}
 </header>
 <main>
-  {% with msgs = get_flashed_messages(with_categories=true) %}
-    {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}<div class="flash {{ category }}">{{ message }}</div>{% endfor %}
   {% endwith %}
   {% block back %}{% endblock %}
   {% block content %}{% endblock %}
 </main>
 </div>
 <script>
+// Sends `body` as JSON with POST and returns {ok, data} (data = the parsed JSON answer, or null).
 async function postJSON(url, body){
-  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
-  let data = null; try { data = await r.json(); } catch(e) {}
-  return {ok: r.ok, data};
+  const response = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
+  let data = null; try { data = await response.json(); } catch(error) {}
+  return {ok: response.ok, data};
 }
-function pad(n){return String(n).padStart(2,'0')}
-function mmss(s){s=Math.max(0,s);return pad(Math.floor(s/60))+':'+pad(s%60)}
-function localToday(){const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+function pad(number){return String(number).padStart(2,'0')}
+// seconds -> "MM:SS"
+function mmss(seconds){seconds=Math.max(0,seconds);return pad(Math.floor(seconds/60))+':'+pad(seconds%60)}
+function localToday(){const today=new Date();return today.getFullYear()+'-'+pad(today.getMonth()+1)+'-'+pad(today.getDate())}
 // 24-hour time pickers (.t24) and "no dates in the past" for date inputs marked data-future
 function initTime24(){
-  document.querySelectorAll('input[type=date][data-future]').forEach(el => { el.min = localToday(); });
-  document.querySelectorAll('.t24').forEach(w => {
-    const h = w.querySelector('.t24-h'), m = w.querySelector('.t24-m'), out = w.querySelector('input[type=hidden]');
-    const dateEl = w.dataset.date ? document.getElementById(w.dataset.date) : null;
-    const future = w.dataset.future === '1', combine = w.dataset.combine === '1';
+  document.querySelectorAll('input[type=date][data-future]').forEach(dateInput => { dateInput.min = localToday(); });
+  document.querySelectorAll('.t24').forEach(picker => {
+    const hourSelect = picker.querySelector('.t24-h'), minuteSelect = picker.querySelector('.t24-m');
+    const hiddenValue = picker.querySelector('input[type=hidden]');
+    const dateInput = picker.dataset.date ? document.getElementById(picker.dataset.date) : null;
+    const futureOnly = picker.dataset.future === '1', combine = picker.dataset.combine === '1';
     function update(){
-      const now = new Date(), nh = now.getHours(), nm = now.getMinutes();
-      const today = future && dateEl && dateEl.value === localToday();
-      if (today && +h.value < nh) h.value = pad(nh);
-      for (const o of h.options) o.disabled = today && +o.value < nh;
-      const thisHour = today && +h.value === nh;
-      if (thisHour && +m.value < nm) m.value = pad(nm);
-      for (const o of m.options) o.disabled = thisHour && +o.value < nm;
-      const t = h.value + ':' + m.value;
-      out.value = combine ? (dateEl && dateEl.value ? dateEl.value + 'T' + t : '') : t;
+      const now = new Date(), nowHour = now.getHours(), nowMinute = now.getMinutes();
+      // when the chosen date is today, hours and minutes that already passed are disabled
+      const isToday = futureOnly && dateInput && dateInput.value === localToday();
+      if (isToday && +hourSelect.value < nowHour) hourSelect.value = pad(nowHour);
+      for (const option of hourSelect.options) option.disabled = isToday && +option.value < nowHour;
+      const isThisHour = isToday && +hourSelect.value === nowHour;
+      if (isThisHour && +minuteSelect.value < nowMinute) minuteSelect.value = pad(nowMinute);
+      for (const option of minuteSelect.options) option.disabled = isThisHour && +option.value < nowMinute;
+      const time = hourSelect.value + ':' + minuteSelect.value;
+      hiddenValue.value = combine ? (dateInput && dateInput.value ? dateInput.value + 'T' + time : '') : time;
     }
-    h.addEventListener('change', update); m.addEventListener('change', update);
-    if (dateEl) { dateEl.addEventListener('change', update); dateEl.addEventListener('input', update); }
+    hourSelect.addEventListener('change', update); minuteSelect.addEventListener('change', update);
+    if (dateInput) { dateInput.addEventListener('change', update); dateInput.addEventListener('input', update); }
     update(); setInterval(update, 20000);
   });
 }

@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block back %}<a href="{{ url_for('notes', cid=c.id) }}">← כל השיעורים</a>{% endblock %}
+{% block back %}<a href="{{ url_for('notes', course_id=course.id) }}">← כל השיעורים</a>{% endblock %}
 {% block content %}
-<h1>{{ l.topic }}</h1>
-<p class="muted">{{ l.date }} · תגובות מתחילות בשעה {{ l.start }}</p>
+<h1>{{ lesson.topic }}</h1>
+<p class="muted">{{ lesson.date }} · תגובות מתחילות בשעה {{ lesson.start }}</p>
 <div class="card feed" id="feed"></div>
-{% if open %}
+{% if comments_open %}
 <div class="card">
   {% if g.user.role == 'student' %}
   <label>להגיב בשם</label>
@@ -15,37 +15,38 @@
   <button id="send">שליחה</button>
 </div>
 {% else %}
-<div class="card flash error">אפשר להגיב רק החל מהשעה {{ l.start }} בתאריך {{ l.date }}.</div>
+<div class="card flash error">אפשר להגיב רק החל מהשעה {{ lesson.start }} בתאריך {{ lesson.date }}.</div>
 {% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
-const URL_C = '{{ url_for("lesson_comments", lid=l.id) }}';
-async function load(){
-  const list = await (await fetch(URL_C)).json();
+const COMMENTS_URL = '{{ url_for("lesson_comments", lesson_id=lesson.id) }}';
+// Reloads the comment feed (every 3 seconds). Text is inserted with textContent, never as HTML.
+async function loadComments(){
+  const comments = await (await fetch(COMMENTS_URL)).json();
   const feed = document.getElementById('feed');
-  const atBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 40;
+  const wasAtBottom = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 40;
   feed.replaceChildren();
-  if (!list.length) { feed.textContent = 'עדיין אין תגובות.'; feed.className = 'card feed muted'; return; }
+  if (!comments.length) { feed.textContent = 'עדיין אין תגובות.'; feed.className = 'card feed muted'; return; }
   feed.className = 'card feed';
-  for (const m of list) {
-    const d = document.createElement('div'); d.className = 'msg' + (m.teacher ? ' teacher' : '');
-    const b = document.createElement('b'); b.textContent = m.label + (m.teacher ? ' (מורה)' : '');
-    const t = document.createElement('small'); t.textContent = ' · ' + m.time;
-    const p = document.createElement('div'); p.textContent = m.body;
-    d.append(b, t, p); feed.append(d);
+  for (const comment of comments) {
+    const row = document.createElement('div'); row.className = 'msg' + (comment.teacher ? ' teacher' : '');
+    const author = document.createElement('b'); author.textContent = comment.label + (comment.teacher ? ' (מורה)' : '');
+    const when = document.createElement('small'); when.textContent = ' · ' + comment.time;
+    const text = document.createElement('div'); text.textContent = comment.body;
+    row.append(author, when, text); feed.append(row);
   }
-  if (atBottom) feed.scrollTop = feed.scrollHeight;
+  if (wasAtBottom) feed.scrollTop = feed.scrollHeight;
 }
-load(); setInterval(load, 3000);
-const body = document.getElementById('body');
-if (body) {
-  body.oninput = () => document.getElementById('cnt').textContent = body.value.length + '/200';
+loadComments(); setInterval(loadComments, 3000);
+const bodyInput = document.getElementById('body');
+if (bodyInput) {
+  bodyInput.oninput = () => document.getElementById('cnt').textContent = bodyInput.value.length + '/200';
   document.getElementById('send').onclick = async () => {
-    const txt = body.value.trim(); if (!txt) return;
-    const ident = document.getElementById('ident');
-    const r = await postJSON(URL_C, {body: txt, anon: ident ? ident.value === 'anon' : false});
-    if (r.ok) { body.value = ''; body.oninput(); load(); }
+    const text = bodyInput.value.trim(); if (!text) return;
+    const identity = document.getElementById('ident');  // only students can choose to be anonymous
+    const result = await postJSON(COMMENTS_URL, {body: text, anon: identity ? identity.value === 'anon' : false});
+    if (result.ok) { bodyInput.value = ''; bodyInput.oninput(); loadComments(); }
   };
 }
 </script>

@@ -34,7 +34,8 @@ def extension(filename):
 
 
 def _paths(folder, upload_id):
-    if len(upload_id) != 32 or any(ch not in "0123456789abcdef" for ch in upload_id):
+    # the id is always 32 lowercase hex characters, so it can never contain "../" or a path
+    if len(upload_id) != 32 or any(char not in "0123456789abcdef" for char in upload_id):
         raise UploadError("העלאה לא מוכרת", 404)
     base = os.path.join(folder, upload_id)
     return base + ".json", base + ".part"
@@ -51,6 +52,7 @@ def start(folder, uid, cid, filename, size, modified):
         raise UploadError("הקובץ גדול מדי. הגודל המרבי הוא %d MB." % (MAX_BYTES // 1048576), 413)
     os.makedirs(folder, exist_ok=True)
     cleanup(folder)
+    # the same user choosing the same file again gets the same id, so the upload resumes
     key = json.dumps([uid, cid, filename, size, modified])
     upload_id = hashlib.sha256(key.encode()).hexdigest()[:32]
     meta, part = _paths(folder, upload_id)
@@ -58,17 +60,18 @@ def start(folder, uid, cid, filename, size, modified):
         received = os.path.getsize(part) if os.path.exists(part) else 0
         if shutil.disk_usage(folder).free < size - received + SPARE_BYTES:
             raise UploadError("אין מספיק מקום פנוי בשרת לקובץ הזה.", 507)
-        with open(meta, "w", encoding="utf-8") as f:
-            json.dump(dict(uid=uid, cid=cid, filename=filename, size=size), f)
+        with open(meta, "w", encoding="utf-8") as meta_file:
+            json.dump(dict(uid=uid, cid=cid, filename=filename, size=size), meta_file)
         open(part, "ab").close()
     return upload_id, received
 
 
 def info(folder, upload_id, uid):
+    """The saved details of an upload (only for the user who started it)."""
     meta, part = _paths(folder, upload_id)
     try:
-        with open(meta, encoding="utf-8") as f:
-            data = json.load(f)
+        with open(meta, encoding="utf-8") as meta_file:
+            data = json.load(meta_file)
         data["received"] = os.path.getsize(part)
     except (OSError, ValueError):
         raise UploadError("ההעלאה לא נמצאה. בחרו את הקובץ שוב.", 404)
@@ -90,8 +93,8 @@ def append(folder, upload_id, uid, offset, stream, length):
         if len(piece) != length or offset + length > data["size"]:
             raise UploadError("החלק הגיע חלקי", 400, received=data["received"])
         try:
-            with open(data["part"], "ab") as f:
-                f.write(piece)
+            with open(data["part"], "ab") as part_file:
+                part_file.write(piece)
         except OSError:
             os.truncate(data["part"], offset)
             raise UploadError("השרת לא הצליח לשמור את הקובץ (ייתכן שהדיסק מלא).", 507)
@@ -110,8 +113,8 @@ def finish(folder, upload_id, uid, target):
 
 def remember(folder, upload_id, rid, name):
     """Notes for a few minutes which recording an upload became."""
-    with open(os.path.join(folder, upload_id + ".done"), "w", encoding="utf-8") as f:
-        json.dump([rid, name], f)
+    with open(os.path.join(folder, upload_id + ".done"), "w", encoding="utf-8") as done_file:
+        json.dump([rid, name], done_file)
 
 
 def finished(folder, upload_id):
@@ -120,8 +123,8 @@ def finished(folder, upload_id):
     try:
         if time.time() - os.path.getmtime(path) > DONE_SECONDS:
             return None
-        with open(path, encoding="utf-8") as f:
-            return tuple(json.load(f))
+        with open(path, encoding="utf-8") as done_file:
+            return tuple(json.load(done_file))
     except (OSError, ValueError):
         return None
 
@@ -136,6 +139,7 @@ def discard(folder, upload_id):
 
 
 def cleanup(folder):
+    """Deletes uploads that were abandoned for KEEP_SECONDS, and old ".done" notes."""
     limit = time.time() - KEEP_SECONDS
     with _lock:
         for name in os.listdir(folder):

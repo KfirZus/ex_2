@@ -11,23 +11,23 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from werkzeug.security import generate_password_hash  # noqa: E402
 
-from app import app, db, init_db, q, run  # noqa: E402
+from app import app, db, execute, init_db, query  # noqa: E402
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+STUDENT_COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 40
 COURSE_ID = 1
 
 init_db()
 with app.app_context():
-    if not q("SELECT 1 FROM courses WHERE id=?", COURSE_ID, one=True):
+    if not query("SELECT 1 FROM courses WHERE id=?", COURSE_ID, one=True):
         sys.exit("Course %d not found - run `python seed_demo.py` first." % COURSE_ID)
-    pw = generate_password_hash("1234")  # same hash for all: seeding stays fast
+    password_hash = generate_password_hash("1234")  # same hash for all: seeding stays fast
     created = 0
-    for i in range(1, N + 1):
-        name = "load%d" % i
-        row = q("SELECT id FROM users WHERE username=?", name, one=True)
-        uid = row["id"] if row else run("INSERT INTO users(username,pw,role,name) VALUES(?,?,?,?)",
-                                        name, pw, "student", "עומס %d" % i)
+    for number in range(1, STUDENT_COUNT + 1):
+        name = "load%d" % number
+        row = query("SELECT id FROM users WHERE username=?", name, one=True)
+        user_id = row["id"] if row else execute("INSERT INTO users(username,pw,role,name) VALUES(?,?,?,?)",
+                                                name, password_hash, "student", "עומס %d" % number)
         created += 0 if row else 1
-        db().execute("INSERT OR IGNORE INTO enroll VALUES(?,?)", (COURSE_ID, uid))
+        db().execute("INSERT OR IGNORE INTO enroll VALUES(?,?)", (COURSE_ID, user_id))
     db().commit()
-    print("Load users ready: %d total, %d new, enrolled in course %d." % (N, created, COURSE_ID))
+    print("Load users ready: %d total, %d new, enrolled in course %d." % (STUDENT_COUNT, created, COURSE_ID))

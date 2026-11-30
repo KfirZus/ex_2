@@ -3,7 +3,8 @@ the folder tree, the README, and the main config / source files, within a charac
 
 Plain HTTPS through the GitHub REST API (2 calls per repository) and raw.githubusercontent.com
 for the files - no extra packages. Optional GITHUB_TOKEN raises the API limit from 60 to 5000
-requests per hour and allows private repositories the token can read.
+requests per hour. Only public repositories are read: the token belongs to the server, so a
+student must not be able to read a private repository through it.
 
 Errors are raised as GitHubRepoError with a Hebrew message that can be shown to the user as is."""
 import json
@@ -68,51 +69,53 @@ _cache_lock = threading.Lock()
 
 
 class GitHubRepoError(RuntimeError):
-    """The repository could not be read; str(e) is a Hebrew message for the user."""
+    """The repository could not be read; str(error) is a Hebrew message for the user."""
 
 
 def _headers(api=True):
-    h = {"User-Agent": "smart-classroom-review"}
+    headers = {"User-Agent": "smart-classroom-review"}
     if api:
-        h["Accept"] = "application/vnd.github+json"
+        headers["Accept"] = "application/vnd.github+json"
     token = os.environ.get("GITHUB_TOKEN")
     if token:
-        h["Authorization"] = "Bearer " + token
-    return h
+        headers["Authorization"] = "Bearer " + token
+    return headers
 
 
 def _get(url, api=True, max_bytes=None):
-    req = urllib.request.Request(url, headers=_headers(api))
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return r.read(max_bytes) if max_bytes else r.read()
+    http_request = urllib.request.Request(url, headers=_headers(api))
+    with urllib.request.urlopen(http_request, timeout=TIMEOUT) as response:
+        return response.read(max_bytes) if max_bytes else response.read()
 
 
 def _api_json(url, name):
     try:
         return json.loads(_get(url))
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
+    except urllib.error.HTTPError as http_error:
+        if http_error.code == 404:
             raise GitHubRepoError(
                 "הריפוזיטורי %s לא נמצא ב-GitHub, או שהוא פרטי. יש לוודא שהקישור נכון ושהריפוזיטורי "
                 "ציבורי." % name)
-        if e.code in (401, 403, 429):
-            if (e.headers or {}).get("X-RateLimit-Remaining") == "0" or e.code == 429:
+        if http_error.code in (401, 403, 429):
+            rate_limited = (http_error.headers or {}).get("X-RateLimit-Remaining") == "0"
+            if rate_limited or http_error.code == 429:
                 raise GitHubRepoError(
                     "הגענו למכסת הבקשות של GitHub. נסו שוב בעוד כמה דקות "
                     "(מנהל המערכת יכול להגדיר GITHUB_TOKEN כדי להגדיל את המכסה).")
             raise GitHubRepoError("אין הרשאה לקרוא את הריפוזיטורי %s ב-GitHub." % name)
-        if e.code == 409:  # empty repository
+        if http_error.code == 409:  # empty repository
             raise GitHubRepoError("הריפוזיטורי %s ריק - אין בו קבצים לבדיקה." % name)
-        raise GitHubRepoError("GitHub החזיר שגיאה (%s). נסו שוב מאוחר יותר." % e.code)
-    except (OSError, ValueError) as e:  # timeout, DNS, bad JSON
-        print("[GitHub] %s failed: %s" % (url, e), file=sys.stderr)
+        raise GitHubRepoError("GitHub החזיר שגיאה (%s). נסו שוב מאוחר יותר." % http_error.code)
+    except (OSError, ValueError) as error:  # timeout, DNS, bad JSON
+        print("[GitHub] %s failed: %s" % (url, error), file=sys.stderr)
         raise GitHubRepoError("לא ניתן להתחבר ל-GitHub כרגע. נסו שוב בעוד כמה דקות.")
 
 
 # ---------------------------------------------------------------- selection
 def _skipped(path, size):
+    """True for files not worth reading: dependencies, build output, binaries, lock files..."""
     parts = path.split("/")
-    if any(p in SKIP_DIRS or p.endswith(".egg-info") for p in parts[:-1]):
+    if any(folder in SKIP_DIRS or folder.endswith(".egg-info") for folder in parts[:-1]):
         return True
     name = parts[-1].lower()
     ext = name.rsplit(".", 1)[-1] if "." in name else ""
@@ -139,13 +142,13 @@ def _priority(path):
 def _tree_listing(paths):
     """Indented folder tree (folders end with /), cut to TREE_LINES lines."""
     lines, seen = [], set()
-    for p in sorted(paths):
-        parts = p.split("/")
-        for i in range(len(parts) - 1):
-            d = "/".join(parts[:i + 1])
-            if d not in seen:
-                seen.add(d)
-                lines.append("  " * i + parts[i] + "/")
+    for path in sorted(paths):
+        parts = path.split("/")
+        for depth in range(len(parts) - 1):
+            folder = "/".join(parts[:depth + 1])
+            if folder not in seen:
+                seen.add(folder)
+                lines.append("  " * depth + parts[depth] + "/")
         lines.append("  " * (len(parts) - 1) + parts[-1])
     if len(lines) > TREE_LINES:
         lines = lines[:TREE_LINES] + ["... (עוד %d שורות)" % (len(lines) - TREE_LINES)]
@@ -158,8 +161,8 @@ def _read_file(owner, repo, ref, path, deadline):
     url = RAW % (owner, repo, urllib.parse.quote(ref, safe=""), urllib.parse.quote(path))
     try:
         data = _get(url, api=False, max_bytes=MAX_FILE_BYTES)
-    except (OSError, ValueError) as e:
-        print("[GitHub] %s not read: %s" % (path, e), file=sys.stderr)
+    except (OSError, ValueError) as error:
+        print("[GitHub] %s not read: %s" % (path, error), file=sys.stderr)
         return None
     if b"\x00" in data[:4000]:  # binary after all
         return None
@@ -177,8 +180,8 @@ def _notebook_code(raw):
         cells = json.loads(raw).get("cells") or []
     except ValueError:
         return raw
-    return "\n\n".join("# [%s]\n%s" % (c.get("cell_type"), "".join(c.get("source") or []))
-                       for c in cells if isinstance(c, dict))
+    return "\n\n".join("# [%s]\n%s" % (cell.get("cell_type"), "".join(cell.get("source") or []))
+                       for cell in cells if isinstance(cell, dict))
 
 
 # --------------------------------------------------------------------- main
@@ -191,26 +194,30 @@ def repo_digest(owner, repo, ref=None, subdir=None, budget=45000, max_files=MAX_
             return hit[1]
     name = "%s/%s" % (owner, repo)
     info = _api_json(API % (owner, repo), name)
+    if info.get("private"):
+        # the server's token may be able to read it, but the student who linked it may not
+        raise GitHubRepoError("הריפוזיטורי %s פרטי. יש להגיש קישור לריפוזיטורי ציבורי." % name)
     ref = ref or info.get("default_branch") or "main"
     tree = _api_json((API % (owner, repo)) + "/git/trees/%s?recursive=1"
                      % urllib.parse.quote(ref, safe=""), name)
-    blobs = [(t["path"], t.get("size") or 0) for t in tree.get("tree") or []
-             if t.get("type") == "blob" and isinstance(t.get("path"), str)]
+    # "blob" entries are files (the others are folders)
+    blobs = [(entry["path"], entry.get("size") or 0) for entry in tree.get("tree") or []
+             if entry.get("type") == "blob" and isinstance(entry.get("path"), str)]
     if subdir:
         prefix = subdir.strip("/") + "/"
-        blobs = [(p, s) for p, s in blobs if p.startswith(prefix)]
+        blobs = [(path, size) for path, size in blobs if path.startswith(prefix)]
     if not blobs:
         raise GitHubRepoError("לא נמצאו קבצים בריפוזיטורי %s%s." % (name, " (בתיקייה %s)" % subdir
                                                                      if subdir else ""))
-    kept = [(p, s) for p, s in blobs if not _skipped(p, s)]
+    kept = [(path, size) for path, size in blobs if not _skipped(path, size)]
     if not kept:
         raise GitHubRepoError("בריפוזיטורי %s אין קבצי קוד או טקסט שניתן לבדוק "
                               "(רק קבצים בינאריים או כבדים)." % name)
 
-    chosen = sorted(kept, key=lambda b: _priority(b[0]))[:max_files]
+    chosen = sorted(kept, key=lambda blob: _priority(blob[0]))[:max_files]
     deadline = time.monotonic() + TOTAL_BUDGET
     with ThreadPoolExecutor(max_workers=8) as pool:
-        texts = list(pool.map(lambda b: _read_file(owner, repo, ref, b[0], deadline), chosen))
+        texts = list(pool.map(lambda blob: _read_file(owner, repo, ref, blob[0], deadline), chosen))
 
     head = ["פרויקט GitHub: https://github.com/%s (ענף: %s%s)" % (
         name, ref, ", תיקייה: %s" % subdir if subdir else "")]
@@ -220,8 +227,8 @@ def repo_digest(owner, repo, ref=None, subdir=None, budget=45000, max_files=MAX_
         head.append("שפה עיקרית: %s" % info["language"])
     head.append("סה\"כ %d קבצים (%d אחרי סינון קבצים בינאריים / תלויות / כבדים)%s."
                 % (len(blobs), len(kept), "; הרשימה מ-GitHub חלקית" if tree.get("truncated") else ""))
-    parts = ["\n".join(head), "## מבנה התיקיות\n" + _tree_listing(p for p, _ in kept)]
-    used = sum(len(x) for x in parts)
+    parts = ["\n".join(head), "## מבנה התיקיות\n" + _tree_listing(path for path, _ in kept)]
+    used = sum(len(part) for part in parts)
     included = 0
     for (path, _), text in zip(chosen, texts):
         if not text or not text.strip():

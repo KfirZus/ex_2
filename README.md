@@ -8,7 +8,8 @@ Implements the SRS "Smart Classroom Management Web Application" and Ex2 (I2SE).
     python app.py              # http://<your-ip>:5000   (PORT=5055 to change)
 
 Demo logins (after seed): `teacher / 1234`, `student1..5 / 1234`, course code `DEMO01`.
-New teachers register with the teacher code (env `TEACHER_CODE`, default `teacher123`).
+New teachers register with the teacher code (env `TEACHER_CODE`). If it is not set, a random
+one-time code is generated at start-up and printed in the server window.
 
 Phones: open `http://<laptop-ip>:5000` on the same Wi-Fi, then "Add to Home screen" (installable PWA).
 Live camera QR scanning needs HTTPS on phones: run `HTTPS=1 python app.py` (self-signed, needs `cryptography`).
@@ -28,13 +29,15 @@ Without it the join screen still works via "צילום קוד QR" (photo of the 
 | Ex2 "main feature": attendance spreadsheet | `/course/<id>/attendance/export.csv` (opens in Excel / Google Sheets) |
 
 ## Configuration (env vars)
-- `ALLOWED_NETWORKS` – CIDRs counted as school Wi-Fi (default: loopback + private ranges, so the demo works anywhere; set e.g. `192.168.1.0/24` for the real class).
+- `ALLOWED_NETWORKS` – CIDRs counted as school Wi-Fi (default: loopback + private ranges, so the demo works anywhere; set e.g. `192.168.1.0/24` for the real class). The check uses the real address of the connection; a client-sent `X-Forwarded-For` header is ignored.
+- `BEHIND_PROXY=1` – only when the app runs behind a reverse proxy (nginx, a tunnel): then the client address the proxy adds in `X-Forwarded-For` is used.
 - Put settings in a local `.env` file (copy `.env.example`; it is git-ignored) or set them as real environment variables (hosting dashboard). Real env vars win over `.env`.
 - `GEMINI_API_KEY` (+ optional `GEMINI_MODEL`, default `gemini-3.8-flash`, and `GEMINI_FALLBACK_MODEL`, comma separated, default `gemini-3.6-flash,gemini-3.5-flash-lite`, empty to disable; free key from https://aistudio.google.com/apikey) – enables real AI: headcount from photo, lecture summary, homework deep review. Without it: local fallbacks (headcount shows "not available", extractive summary, similarity-based review).
-- `GITHUB_TOKEN` (optional) – homework submitted as a `.txt` file with a GitHub repository link is read from GitHub for the AI deep review (folder tree, README and main code/config files, skipping `node_modules`, `.git`, binaries, lock files and files over 120 KB, cut to a length budget). Public repos need no token, but GitHub then allows 60 API requests per hour (2 per repository read, cached for 30 minutes); a token (no scopes needed for public repos) raises this to 5000 and allows private repos it can read.
+- `GITHUB_TOKEN` (optional) – homework submitted as a `.txt` file with a GitHub repository link is read from GitHub for the AI deep review (folder tree, README and main code/config files, skipping `node_modules`, `.git`, binaries, lock files and files over 120 KB, cut to a length budget). Public repos need no token, but GitHub then allows 60 API requests per hour (2 per repository read, cached for 30 minutes); a token (no scopes needed) raises this to 5000. Private repositories are always refused, even when the token could read them, so students cannot read private code through the server's token.
 - Homework file types: PDF, Word (`.docx`; old `.doc` best effort) and `.txt` (plain text, or a GitHub link). Empty, damaged, password-protected or other files are refused at upload with a message.
 - AI privacy: photos, lecture audio, transcripts and homework text are sent to Google. E-mails, phone numbers and 9-digit IDs are masked and photo metadata is dropped (needs Pillow), but names inside the text are not. On Google's free tier people may review this data and it may be used to improve Google's products – use a billed project for real students.
-- `SC_DATA` – data folder (DB + uploads). `SECRET_KEY` – session key (change for real use).
+- `SC_DATA` – data folder (DB + uploads). `SECRET_KEY` – session key. Set it in `.env`: without it a random key is used for each run (and a warning is printed), so everyone is logged out on every restart.
+- Homework uploads are limited to 25 MB.
 
 ## Long lecture recordings (MP4 → summary)
 The teacher picks one file and presses the upload button. No manual audio extraction or splitting.
@@ -54,7 +57,8 @@ Settings (all optional): `MAX_RECORDING_MB` (4096), `TRANSCRIBE_CHUNK_SECONDS` (
 ## Known limits (demo scope)
 - Audio / video is transcribed and summarized only with a `GEMINI_API_KEY`. Without one, summaries need a transcript file.
 - The recording worker is a thread inside the web server: it needs a long-running server and a persistent disk (not serverless hosting).
-- No CSRF tokens; use only on a trusted classroom network.
+- Cross-site requests are blocked by an `Origin` / `Referer` check and a `SameSite=Lax` session cookie (no per-form CSRF tokens).
+- Wrong passwords: after 10 failed logins for one username from one address, logins are refused for 10 minutes (kept in memory, so a restart clears it).
 
 ## Tests
     pip install -r requirements-test.txt
@@ -67,6 +71,7 @@ Test plan / design: `docs/` (STP, STD). Files in `tests/`:
 - `test_schedule_and_homework.py` – course hours / overlap rules and homework boxes.
 - `test_stp_unit.py` – STP U-01..U-20; `test_stp_logic.py` – new STP logic cases (L-06..L-26);
   `test_stp_permissions.py` – P-01..P-18; `test_std_cases.py` – STD E-01, E-02, N-04..N-06.
+- `test_security_fixes.py` – open redirect, cross-site requests, login lockout, homework size limits, private GitHub repositories.
 - Cases the STP/STD mark "expected to fail today" are `@unittest.expectedFailure`; when a fix
   lands they show as "unexpected success" – remove the decorator then.
 

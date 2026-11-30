@@ -143,7 +143,6 @@ class Roles(Baseline):
         html = self.s1.get("/box/%d" % self.bid).get_data(as_text=True)
         self.assertEqual(html.count("/submission/"), 1)
 
-    @unittest.expectedFailure  # STD/STP: expected to fail today (defect D-01, X-Forwarded-For)
     def test_P10_forwarded_for_does_not_bypass_wifi(self):
         m.ALLOWED_NETS[:] = [m.ipaddress.ip_network("192.168.1.0/24")]
         self.t.post(self.att("/start"))
@@ -195,22 +194,18 @@ class Hardening(Baseline):
                              capture_output=True, text=True, timeout=60)
         return (out.stdout + out.stderr).lower()
 
-    @unittest.expectedFailure  # STP: expected to fail today (no warning for default SECRET_KEY)
     def test_P14_default_secret_key_warns(self):
         self.assertIn("secret_key", self.import_app_stderr())
 
-    @unittest.expectedFailure  # STP: expected to fail today (no warning for default TEACHER_CODE)
     def test_P15_default_teacher_code_warns(self):
         self.assertIn("teacher_code", self.import_app_stderr())
 
-    @unittest.expectedFailure  # STP: expected to fail today (no CSRF protection)
     def test_P16_cross_site_post_rejected(self):
         hdr = {"Origin": "http://evil.example", "Referer": "http://evil.example/x"}
         self.t.post(self.att("/start"), headers=hdr)
         self.t.post("/course/%d/polls/%d/delete" % (self.cid, self.pid), headers=hdr)
         self.assertEqual((count("att_sessions"), count("polls")), (0, 1))
 
-    @unittest.expectedFailure  # STP: expected to fail today (no login rate limit)
     def test_P17_login_rate_limited(self):
         c = self.client()
         for _ in range(30):

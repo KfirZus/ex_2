@@ -3,18 +3,18 @@
 {% block content %}
 <div class="card">
   <h1>רישום לקורס בשעות חופפות</h1>
-  <p>ביקשת להירשם לקורס <b>{{ c.name }}</b>, שמתקיים ביום {{ c.day }}
-    בשעות <bdi dir="ltr" class="nowrap">{{ hhmm(span[0]) }}–{{ hhmm(span[1]) }}</bdi>.</p>
+  <p>ביקשת להירשם לקורס <b>{{ course.name }}</b>, שמתקיים ביום {{ course.day }}
+    בשעות <bdi dir="ltr" class="nowrap">{{ format_minutes(span[0]) }}–{{ format_minutes(span[1]) }}</bdi>.</p>
   <div class="flash error">
     כבר נרשמת לקורס אחר באותן שעות:
-    {% for o in clashes %}
-      <div><b>{{ o.name }}</b> · יום {{ o.day }} ·
-        <bdi dir="ltr" class="nowrap">{{ o.time }}{% if o.end_time %}–{{ o.end_time }}{% endif %}</bdi></div>
+    {% for clash in clashes %}
+      <div><b>{{ clash.name }}</b> · יום {{ clash.day }} ·
+        <bdi dir="ltr" class="nowrap">{{ clash.time }}{% if clash.end_time %}–{{ clash.end_time }}{% endif %}</bdi></div>
     {% endfor %}
   </div>
   <p><b>האם את/ה בטוח/ה שברצונך להירשם?</b></p>
   <form method="post" action="{{ url_for('join') }}">
-    <input type="hidden" name="code" value="{{ c.code }}">
+    <input type="hidden" name="code" value="{{ course.code }}">
     <input type="hidden" name="confirm" value="1">
     <button class="green">כן, להירשם</button>
   </form>
