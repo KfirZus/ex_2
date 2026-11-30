@@ -242,3 +242,12 @@ tr{transition:background-color .2s}@media(hover:hover){tbody tr:hover{background
 @keyframes growX{from{transform:scaleX(0)}to{transform:none}}
 @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* AI deep review: loading state */
+.review-steps{list-style:none;padding:0;margin:8px 0}
+.review-steps li{padding:4px 0;color:var(--muted)}
+.review-steps li.now{color:inherit;font-weight:600}
+.review-steps li.done::before{content:"✓ ";color:#1f9d55}
+.review-steps li.now::before{content:"";display:inline-block;width:12px;height:12px;margin-inline-end:6px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-1px}
+.review-error{color:#c0392b}
+@keyframes spin{to{transform:rotate(360deg)}}

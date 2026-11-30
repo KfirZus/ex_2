@@ -1,33 +1,34 @@
 {% extends "base.html" %}
 {% from "_t24.html" import time24 %}
-{% block back %}<a href="{{ url_for('homework', cid=c.id) }}">← תיבות הגשה</a>{% endblock %}
+{% block back %}<a href="{{ url_for('homework', course_id=course.id) }}">← תיבות הגשה</a>{% endblock %}
 {% block content %}
-<h1>{{ b.name }}</h1>
+<h1>{{ box.name }}</h1>
 <div class="card">
-  <p>מועד הגשה: <b>{{ b.due|dt }}</b></p>
+  <p>מועד הגשה: <b>{{ box.due|format_time }}</b></p>
   {% if g.user.role == 'teacher' %}
   <form method="post">
-    <input id="due_d" type="date" data-future="1" value="{{ due_input[:10] }}" required>
-    {{ time24('due', due_input[11:], date_id='due_d', future=True, combine=True) }}
+    <input id="due_date" type="date" data-future="1" value="{{ due_input[:10] }}" required>
+    {{ time24('due', due_input[11:], date_id='due_date', future=True, combine=True) }}
     <button class="gray">שינוי</button>
   </form>
-  <form method="post" action="{{ url_for('box_delete', bid=b.id) }}"
+  <form method="post" action="{{ url_for('box_delete', box_id=box.id) }}"
         onsubmit="return confirm('האם את/ה בטוח/ה שתרצה למחוק את המטלה? כל ההגשות שלה יימחקו.')">
     <button class="red">מחיקת המטלה</button>
   </form>
   {% else %}
   <form method="post" enctype="multipart/form-data">
     <label>העבודה שלי</label>
-    <input type="file" name="work" required>
+    <input type="file" name="work" accept="{{ work_accept }}" required>
+    <p class="muted">ניתן להגיש PDF, Word (docx / doc), או קובץ טקסט (txt) שמכיל קישור לריפוזיטורי ב-GitHub.</p>
     {% if ai_on %}<p class="muted">טקסט העבודה עשוי להישלח לשירות ה-AI של Google לצורך סקירה; אין לכלול בו פרטים אישיים.</p>{% endif %}
     <button class="green">הגשה</button>
   </form>
   {% endif %}
 </div>
-{% for it in items %}
-  <a class="btn gray" href="{{ url_for('submission', sid=it.s.id) }}" style="text-align:right">
-    <span class="badge {{ 'late' if it.label[1] }}">{{ it.label[0] }}</span><br>
-    {% if g.user.role == 'teacher' %}{{ it.s.name }} · {% endif %}{{ it.s.orig }} · {{ it.s.ts|dt }}
+{% for item in items %}
+  <a class="btn gray" href="{{ url_for('submission', submission_id=item.submission.id) }}" style="text-align:right">
+    <span class="badge {{ 'late' if item.lateness[1] }}">{{ item.lateness[0] }}</span><br>
+    {% if g.user.role == 'teacher' %}{{ item.submission.name }} · {% endif %}{{ item.submission.orig }} · {{ item.submission.ts|format_time }}
   </a>
 {% else %}<div class="card muted">{{ 'עדיין לא הוגשו עבודות.' if g.user.role == 'teacher' else 'עדיין לא הגשת עבודה.' }}</div>{% endfor %}
 {% endblock %}

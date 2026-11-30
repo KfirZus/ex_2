@@ -222,7 +222,6 @@ class N05_AllowedNetworksSetting(unittest.TestCase):
 class N06_SpoofedHeader(Fixture):
     STUDENTS = 1
 
-    @unittest.expectedFailure  # STD: expected to fail today (defect D-01)
     def test_N06_spoofed_forwarded_for_from_real_device(self):
         m.ALLOWED_NETS[:] = [m.ipaddress.ip_network("192.168.1.0/24")]
         self.t.post(self.att("/start"))

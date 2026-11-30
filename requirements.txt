@@ -1,4 +1,6 @@
 flask>=3.0
+pypdf>=4  # homework: text of PDF submissions (Word .docx/.doc are read without extra packages)
+imageio-ffmpeg>=0.5  # bundled ffmpeg, used when no system ffmpeg is installed
 opencv-python-headless  # optional, not required by the current code
 cryptography  # optional: only for HTTPS=1
 Pillow  # optional: shrinks attendance photos (and drops GPS data) before the AI headcount

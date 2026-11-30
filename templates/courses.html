@@ -18,10 +18,10 @@
       <a class="see" href="{{ url_for('join') }}">להצטרף לקורס</a>
     {% endif %}
   </div>
-  {% for c in courses %}
-  <a class="item" href="{{ url_for('course_home', cid=c.id) }}">
-    <span class="chip">{{ c.name[:1] }}</span>
-    <span class="item-t"><b>{{ c.name }}</b><small>יום {{ c.day }} · <bdi dir="ltr">{{ c.time }}{% if c.end_time %}–{{ c.end_time }}{% endif %}</bdi></small></span>
+  {% for my_course in courses %}
+  <a class="item" href="{{ url_for('course_home', course_id=my_course.id) }}">
+    <span class="chip">{{ my_course.name[:1] }}</span>
+    <span class="item-t"><b>{{ my_course.name }}</b><small>יום {{ my_course.day }} · <bdi dir="ltr">{{ my_course.time }}{% if my_course.end_time %}–{{ my_course.end_time }}{% endif %}</bdi></small></span>
     <span class="go">{{ icon('arrow') }}</span>
   </a>
   {% else %}

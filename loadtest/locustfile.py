@@ -39,9 +39,9 @@ class _LoggedIn(HttpUser):
     def on_start(self):
         self.username = next_username()
         with self.client.post("/login", data={"username": self.username, "password": PASSWORD},
-                              name="/login", allow_redirects=False, catch_response=True) as r:
-            if r.status_code != 302:
-                r.failure("login failed for %s (%s)" % (self.username, r.status_code))
+                              name="/login", allow_redirects=False, catch_response=True) as response:
+            if response.status_code != 302:
+                response.failure("login failed for %s (%s)" % (self.username, response.status_code))
                 raise StopUser()
 
 
@@ -56,25 +56,25 @@ class Student(_LoggedIn):
     @task
     def poll(self):
         with self.client.get("/poll-run/%d/state" % RUN, name="/poll-run/state",
-                             catch_response=True) as r:
-            if r.status_code != 200:
-                r.failure("state %s" % r.status_code)
+                             catch_response=True) as response:
+            if response.status_code != 200:
+                response.failure("state %s" % response.status_code)
                 return
-            st = r.json()
-        if st.get("waiting") or st.get("finished") or st.get("phase") != "answer":
+            state = response.json()
+        if state.get("waiting") or state.get("finished") or state.get("phase") != "answer":
             return
-        idx, n = st["idx"], len(st["options"])
-        times = self.answered.get(idx, 0)
+        question_index, option_count = state["idx"], len(state["options"])
+        times = self.answered.get(question_index, 0)
         if times == 0 or (times == 1 and random.random() < CHANGE_ANSWER_RATE):
-            self.answer(random.randrange(n))
-            self.answered[idx] = times + 1
+            self.answer(random.randrange(option_count))
+            self.answered[question_index] = times + 1
 
     def answer(self, opt):
         with self.client.post("/poll-run/%d/answer" % RUN, json={"opt": opt}, name="/poll-run/answer",
-                              catch_response=True) as r:
+                              catch_response=True) as response:
             # 400 = the answer window closed between /state and /answer: expected, not a server error
-            if r.status_code == 400:
-                r.success()
+            if response.status_code == 400:
+                response.success()
 
 
 class CheckinBurst(_LoggedIn):
@@ -90,7 +90,7 @@ class CheckinBurst(_LoggedIn):
         if self.done:
             return
         with self.client.post("/course/%d/attendance/checkin" % COURSE, name="/attendance/checkin",
-                              catch_response=True) as r:
-            if r.status_code != 200 or not r.json().get("ok"):
-                r.failure("checkin not recorded (%s %s)" % (r.status_code, r.text[:80]))
+                              catch_response=True) as response:
+            if response.status_code != 200 or not response.json().get("ok"):
+                response.failure("checkin not recorded (%s %s)" % (response.status_code, response.text[:80]))
         self.done = True

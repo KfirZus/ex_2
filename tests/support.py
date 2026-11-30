@@ -73,8 +73,8 @@ def jpeg(name="class.jpg"):
     return buf, name
 
 
-def page_json(html, var="D"):
-    """Extracts `const D = {...};` embedded by a template with |tojson."""
+def page_json(html, var="QUESTIONS"):
+    """Extracts `const QUESTIONS = [...];` embedded by a template with |tojson."""
     mt = re.search(r"const %s = (.*?);\n" % var, html, re.S)
     return json.loads(mt.group(1))
 
@@ -88,7 +88,8 @@ class Fixture(unittest.TestCase):
         for t in TABLES:
             sql("DELETE FROM " + t)
         m.ALLOWED_NETS[:] = DEFAULT_NETS
-        self.t = self.register("teacher", "המרצה", "teacher", m.TEACHER_CODE)
+        m.LOGIN_FAILURES.clear()  # the login rate limit lives in memory; start every test clean
+        self.t =self.register("teacher", "המרצה", "teacher", m.TEACHER_CODE)
         self.cid = self.new_course(self.t, "מבוא להנדסת תוכנה")
         self.code = one("SELECT code FROM courses WHERE id=?", self.cid)[0]
         self.students = []

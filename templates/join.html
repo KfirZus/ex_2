@@ -20,22 +20,26 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='vendor/html5-qrcode.min.js') }}"></script>
 <script>
-function go(text){
-  let code = text.trim();
-  try { const u = new URL(code); code = u.searchParams.get('code') || code; } catch(e) {}
+// The scanned text is either the full join link (take its ?code=) or the code itself.
+function joinWithScannedText(scannedText){
+  let code = scannedText.trim();
+  try { const link = new URL(code); code = link.searchParams.get('code') || code; } catch(error) {}
   location.href = '{{ url_for("join") }}?code=' + encodeURIComponent(code);
 }
+const cameraMessage = document.getElementById('cammsg');
 if (window.Html5Qrcode) {
   const scanner = new Html5Qrcode('reader');
-  scanner.start({facingMode:'environment'}, {fps:10, qrbox:250}, t => { scanner.stop().catch(()=>{}); go(t); })
-    .catch(() => { document.getElementById('cammsg').textContent = 'לא ניתן לפתוח מצלמה חיה (נדרש חיבור מאובטח). אפשר לצלם את הקוד או להקליד אותו.'; });
-  document.getElementById('qrfile').addEventListener('change', async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try { const r = await scanner.scanFile(f, false); go(r); }
-    catch(err) { document.getElementById('cammsg').textContent = 'לא זוהה קוד QR בתמונה, נסו שוב.'; }
+  scanner.start({facingMode:'environment'}, {fps:10, qrbox:250},
+                scannedText => { scanner.stop().catch(()=>{}); joinWithScannedText(scannedText); })
+    .catch(() => { cameraMessage.textContent = 'לא ניתן לפתוח מצלמה חיה (נדרש חיבור מאובטח). אפשר לצלם את הקוד או להקליד אותו.'; });
+  // fallback: photograph the QR code with the phone's camera app
+  document.getElementById('qrfile').addEventListener('change', async event => {
+    const photo = event.target.files[0]; if (!photo) return;
+    try { joinWithScannedText(await scanner.scanFile(photo, false)); }
+    catch(error) { cameraMessage.textContent = 'לא זוהה קוד QR בתמונה, נסו שוב.'; }
   });
 } else {
-  document.getElementById('cammsg').textContent = 'סורק QR לא נטען - הקלידו את קוד הקורס.';
+  cameraMessage.textContent = 'סורק QR לא נטען - הקלידו את קוד הקורס.';
 }
 </script>
 {% endblock %}

@@ -1,27 +1,64 @@
 {% extends "base.html" %}
-{% block back %}<a href="{{ url_for('box', bid=b.id) }}">← {{ b.name }}</a>{% endblock %}
+{% block back %}<a href="{{ url_for('box', box_id=box.id) }}">← {{ box.name }}</a>{% endblock %}
 {% block content %}
-<h1>{{ b.name }} · {{ owner }}</h1>
-<span class="badge {{ 'late' if label[1] }}">{{ label[0] }}</span>
+<h1>{{ box.name }} · {{ owner }}</h1>
+<span class="badge {{ 'late' if lateness[1] }}">{{ lateness[0] }}</span>
 <div class="card">
-  <p><a href="{{ url_for('media', name=s.filename) }}">⬇ {{ s.orig }}</a> · {{ s.ts|dt }}</p>
-  {% if s.text and s.text.strip() %}<pre class="sum">{{ s.text[:6000] }}</pre>{% else %}<p class="muted">אין תצוגה מקדימה של הקובץ.</p>{% endif %}
+  <p><a href="{{ url_for('media', name=submission.filename) }}">⬇ {{ submission.orig }}</a> · {{ submission.ts|format_time }}</p>
+  {% if kind.type == 'github' %}<p>פרויקט GitHub: <a href="https://github.com/{{ kind.repo }}" target="_blank" rel="noopener noreferrer">{{ kind.repo }}</a></p>
+  <p class="muted">בעת סקירה מעמיקה ייקראו מהריפוזיטורי מבנה התיקיות, ה-README וקבצי הקוד העיקריים.</p>
+  {% elif submission.text and submission.text.strip() %}<pre class="sum">{{ submission.text[:6000] }}</pre>{% else %}<p class="muted">אין תצוגה מקדימה של הקובץ.</p>{% endif %}
 </div>
-{% if ai_on %}<p class="muted">בעת סקירה מעמיקה, טקסט העבודה ועבודות אחרות להשוואה נשלחים לשירות ה-AI של Google.</p>{% endif %}
+{% if ai_on %}<p class="muted">בעת סקירה מעמיקה, תוכן העבודה{{ ' (כולל קבצי הפרויקט מ-GitHub)' if kind.type == 'github' }} ועבודות אחרות להשוואה נשלחים לשירות ה-AI של Google.</p>{% endif %}
 <div id="modal" class="modal hidden"><div>
   <h2>סקירה מעמיקה</h2>
-  <pre class="sum" id="rev">מנתח...</pre>
-  <button class="gray" onclick="document.getElementById('modal').classList.add('hidden')">סגירה</button>
+  <ul class="review-steps" id="steps"></ul>
+  <pre class="sum" id="rev"></pre>
+  <button class="gray" id="mclose">סגירה</button>
 </div></div>
 <div class="sticky-bottom"><button id="rbtn">AI סקירה מעמיקה ע"י</button></div>
 {% endblock %}
 {% block scripts %}
 <script>
-document.getElementById('rbtn').onclick = async () => {
-  const m = document.getElementById('modal'), p = document.getElementById('rev');
-  p.textContent = 'מנתח...'; m.classList.remove('hidden');
-  const r = await postJSON('{{ url_for("submission_review", sid=s.id) }}');
-  p.textContent = r.ok ? r.data.review : 'אירעה שגיאה, נסו שוב.';
-};
+(() => {
+  const reviewButton = document.getElementById('rbtn'), modal = document.getElementById('modal'),
+        reviewText = document.getElementById('rev'), stepList = document.getElementById('steps');
+  const buttonLabel = reviewButton.textContent;
+  // one request does all the work, so the steps advance on a timer and all finish on the answer
+  const steps = [  // [text, milliseconds after the start]
+    {% if kind.type == 'github' %}['קריאת הפרויקט מ-GitHub (מבנה, README וקבצי קוד)...', 0],
+    {% else %}['חילוץ התוכן מהקובץ...', 0],{% endif %}
+    ['איסוף הגשות אחרות להשוואה...', {{ 9000 if kind.type == 'github' else 1500 }}],
+    ['ממתין לתשובת ה-AI...', {{ 12000 if kind.type == 'github' else 3000 }}],
+  ];
+  let stepTimers = [];
+  function showStep(currentStep){
+    stepList.replaceChildren();
+    steps.forEach(([text], stepIndex) => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      item.className = stepIndex < currentStep ? 'done' : stepIndex === currentStep ? 'now' : '';
+      stepList.appendChild(item);
+    });
+  }
+  function finish(){ stepTimers.forEach(clearTimeout); stepTimers = []; stepList.replaceChildren();
+                     reviewButton.disabled = false; reviewButton.textContent = buttonLabel; }
+  document.getElementById('mclose').onclick = () => modal.classList.add('hidden');
+  reviewButton.onclick = async () => {
+    if (reviewButton.disabled) return;
+    reviewButton.disabled = true; reviewButton.textContent = 'מנתח...';
+    reviewText.textContent = ''; reviewText.classList.remove('review-error'); modal.classList.remove('hidden');
+    showStep(0);
+    stepTimers = steps.slice(1).map(([, delay], index) => setTimeout(() => showStep(index + 1), delay));
+    let result;
+    try { result = await postJSON('{{ url_for("submission_review", submission_id=submission.id) }}'); }
+    catch (error) { result = {ok: false, data: null, offline: true}; }
+    finish();
+    if (result.ok && result.data && result.data.review) { reviewText.textContent = result.data.review; return; }
+    reviewText.classList.add('review-error');
+    reviewText.textContent = (result.data && result.data.error) ||
+      (result.offline ? 'אין חיבור לשרת. בדקו את החיבור ונסו שוב.' : 'אירעה שגיאה, נסו שוב.');
+  };
+})();
 </script>
 {% endblock %}
